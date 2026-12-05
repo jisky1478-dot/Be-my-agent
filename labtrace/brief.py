@@ -145,12 +145,14 @@ def experiment_brief(home, exp: str, on: date | None = None) -> dict:
             "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 
-def schedule_brief(home, start: date, end: date, on: date | None = None) -> dict:
+def schedule_brief(home, start: date, end: date, on: date | None = None, allow: set | None = None) -> dict:
     t0 = time.perf_counter()
     on = on or today()
     L = [f"## 일정 정리 {start.isoformat()} ~ {end.isoformat()} (기준일 {on.isoformat()})", ""]
     any_ = False
     for e in list_experiments(home):
+        if allow is not None and e["id"] not in allow:
+            continue
         rows = []
         for t in list_tasks(home, e["id"]):
             ds = [date.fromisoformat(x) for x in (t["planned_start"], t["planned_end"], t["actual_start"], t["actual_end"]) if x]

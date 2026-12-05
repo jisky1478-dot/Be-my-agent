@@ -1,5 +1,27 @@
 # 검증 기록
 
+## v0.4 — MCP 서버 · 신뢰 등급 (2026-12-05)
+명령: `python -m pytest -q` → **59 passed, 1 skipped**. 건너뛴 1개는 공식 SDK 상호운용 테스트이며, `LABTRACE_MCP_PYTHON`을 지정해 별도로 실행했을 때 `tests/test_mcp.py` **10 passed**(mcp 2.3.0).
+
+| 시험 | 기대값 | 관측값 | 결과 |
+|---|---|---|---|
+| 핸드셰이크 | 지원 버전은 그대로 돌려주고, 모르는 버전이면 2025-11-25. capabilities.tools. instructions에 외부 전달 고지 | 같음 | 통과 |
+| 읽기 전용 | 도구 6개 모두 readOnlyHint=true, 쓰기 도구 없음 | 같음 | 통과 |
+| 프로토콜 오류 | 모르는 메서드 -32601, 모르는 도구·잘못된 인자 -32602, 파싱 오류 -32700, 알림에는 무응답, 도구 실패는 isError | 같음 | 통과 |
+| 노출 범위 | --allow-exp cookie: gel 결과 0, gel 요청 isError, 주간 정리에서 gel 제외, 미연결 폴더는 옵션을 줄 때만 노출 | 같음 | 통과 |
+| 저장 안 함 | preview 후 버전 수·파일 목록 불변, MCP 정리는 briefs/에 파일을 쓰지 않음 | 같음 | 통과 |
+| stdout 순수성 | stdout의 모든 줄이 JSON, 고지는 stderr | 같음 | 통과 |
+| 신뢰 등급 | m2 폴더 일치 = 추정, 배합 이름만 = 모호, 같은 ID가 두 실험에 있으면 모호 | 같음(첫 규칙 "2자 이하 = 모호"는 테스트에서 오분류가 드러나 수정) | 통과 |
+| **공식 SDK 상호운용** | ClientSession.initialize·list_tools·call_tool 성공, readOnlyHint 파싱, 범위 밖 요청은 isError | 같음 | 통과 |
+
+**미검증**:
+- Claude 데스크톱·Claude Code 같은 실제 클라이언트 앱
+- 2026-07-28 계열(server/discover)
+- MCP 명세 원문(네트워크 정책 차단 — SDK 스키마로 대체)
+- 영향 지도 탐지율의 독립 정답 검증(순환성 문제, `docs/REFERENCE_REVIEW.md` 참고)
+
+---
+
 ## v0.3 — 기존 폴더 색인 (2026-12-05)
 명령: `python -m pytest -v` → **50 passed**(v0.3 12개 추가, `tests/test_folder_index.py`).
 샘플 폴더(`fixtures/folder_sample`, 합성): openpyxl로 만든 뒤 LibreOffice로 다시 저장한 xlsx 2개(수식 캐시값 있음), python-pptx로 만든 pptx 1개, 구형 .ppt 흉내 파일, 잠금 파일(~$), 깨진 xlsx.

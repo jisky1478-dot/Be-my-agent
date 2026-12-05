@@ -106,6 +106,9 @@ def main(argv=None):
     s.add_argument("folder", nargs="?", help="색인할 폴더 (생략하면 등록된 폴더 모두 다시 색인)")
     s.add_argument("--link-exp", help="이 폴더를 연결할 실험 ID(선택)")
     sp.add_parser("sources", help="색인한 폴더·파일 상태")
+    s = sp.add_parser("mcp-serve", help="MCP 서버(stdio, 읽기 전용 도구) — 결과는 연결한 클라이언트/모델 제공자로 전달됨")
+    s.add_argument("--allow-exp", action="append", help="노출할 실험 ID(여러 번). 생략하면 전체")
+    s.add_argument("--include-unlinked-folders", action="store_true", help="실험에 연결 안 된 폴더 자료도 노출(--allow-exp 사용 시)")
     # 기록·버전
     s = sp.add_parser("exp", help="실험 목록/추가"); s.add_argument("id", nargs="?"); s.add_argument("--title")
     s = sp.add_parser("design", help="설계 카드 등록/점검"); s.add_argument("json", nargs="?"); s.add_argument("--by", default="연구자")
@@ -175,6 +178,9 @@ def main(argv=None):
                 for x in r[k]:
                     print(f"  {label}: {x}")
             print("원본 폴더의 파일은 읽기만 했습니다.")
+        elif a.cmd == "mcp-serve":
+            from .mcp_server import serve_stdio
+            serve_stdio(home, a.allow_exp, a.include_unlinked_folders)
         elif a.cmd == "sources":
             for src in folder_index.list_sources(home):
                 print(f"[{src['id']}] {src['path']}  실험 {src['experiment_id'] or '—'} · 마지막 색인 {src['last_scan_at']}")

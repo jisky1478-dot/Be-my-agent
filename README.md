@@ -1,4 +1,4 @@
-# labtrace — 연구자의 시간을 줄여 주는 실험 자료 관리 도구 (v0.3, 로컬 단일 사용자)
+# labtrace — 연구자의 시간을 줄여 주는 실험 자료 관리 도구 (v0.4, 로컬 단일 사용자)
 
 ## 왜 만드는가 (정체성)
 연구자는 다음 세 순간에 시간을 가장 많이 잃습니다. labtrace는 이 세 순간을 줄이는 것을 목표로 합니다.
@@ -18,6 +18,29 @@
 - 수치는 코드가 계산합니다.
 
 모든 예시는 **합성 데이터**입니다. 라이브 AI·API 키·외부 전송 없이 작동합니다.
+
+## 자연어로 묻기: MCP 서버 (v0.4)
+MCP 클라이언트(예: Claude 데스크톱, Claude Code)에 연결하면 이렇게 물을 수 있습니다.
+- "m2 어디 있었지?" → `find`
+- "m2 배치를 A1로 고치면 뭐가 바뀌어?" → `preview_correction`(저장 안 함)
+- "쿠키 실험 정리해 줘" / "이번 주 일정 정리해 줘" → `brief_experiment` / `brief_schedule`
+
+수치·위치·정리 내용은 labtrace 코드가 만들고, 언어모델은 그것을 말로 옮기기만 합니다.
+
+```bash
+python -m labtrace --home labhome mcp-serve --allow-exp cookie
+```
+
+- **읽기 전용**: 도구 6개(find, where_to_fix, preview_correction, brief_experiment, brief_schedule, list_experiments)는 모두 읽기 전용입니다. 승인·정정·발행·반입은 MCP로 할 수 없고, 연구자가 CLI나 웹에서 직접 합니다.
+- ⚠ **데이터 전송**: 도구 결과는 연결한 클라이언트와 **그 모델 제공자에게 전달됩니다.** 미공개 데이터는 `--allow-exp`로 범위를 좁히세요. 실험에 연결되지 않은 폴더 자료는 `--include-unlinked-folders`를 줄 때만 노출됩니다.
+- **클라이언트 설정 예시**: 아래 명령은 **이 세션에서 실행해 확인하지 않았습니다.** 각 클라이언트 문서를 확인하세요.
+
+```bash
+claude mcp add labtrace -- python -m labtrace --home /절대경로/labhome mcp-serve --allow-exp cookie
+```
+
+- 프로토콜 확인 근거: 공식 MCP Python SDK 2.3.0 클라이언트로 상호운용을 테스트했습니다(`tests/mcp_interop_client.py`).
+- 왜 이렇게 설계했는지: `docs/REFERENCE_REVIEW.md`(awesome-ai-agents 검토)
 
 ## 요구 사항
 - Python 3.10+ (3.13에서 검증), `python-pptx`(덱 생성), `pytest`(테스트). 그 외는 표준 라이브러리(SQLite, http.server).
@@ -112,6 +135,16 @@ python -m labtrace --home labhome serve
 python -m pytest -q
 ```
 
+공식 MCP SDK 상호운용 테스트(선택, SDK는 labtrace 실행에 필요하지 않음):
+
+```bash
+python -m venv .mcpvenv && .mcpvenv/bin/pip install mcp
+```
+
+```bash
+LABTRACE_MCP_PYTHON=.mcpvenv/bin/python python -m pytest -q tests/test_mcp.py
+```
+
 ## 직접 쓰는 순서 (CLI)
 실험별 명령에는 `--exp <실험ID>`를 붙입니다(기본값 `main`, 환경 변수 `LABTRACE_EXP`로도 지정 가능). 버전 ID는 홈 전체에서 고유해야 합니다.
 
@@ -160,8 +193,9 @@ labtrace/
   experiments.py 여러 실험
   search.py     ① 다시 찾기        locate.py ② 고칠 곳 찾기     brief.py ③ 즉시 정리
   folder_index.py 기존 폴더 색인(xlsx·pptx, 읽기 전용)
+  mcp_server.py MCP 서버(stdio, 읽기 전용 도구 6개, 표준 라이브러리)
 scripts/make_folder_sample.py  합성 연구실 폴더 fixture 생성기
 fixtures/       합성 CSV·설계 카드·진행표 (쿠키 경도, 한천 겔 강도), folder_sample/(엑셀·PPT·미지원·깨진 파일)
 tests/          합격 시험·실패 시험
-docs/           DECISIONS.md(판단 기록) · VERIFICATION.md(검증 표)
+docs/           DECISIONS.md(판단 기록) · VERIFICATION.md(검증 표) · REFERENCE_REVIEW.md(참고 시스템 검토)
 ```
