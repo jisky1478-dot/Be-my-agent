@@ -1,0 +1,18 @@
+{
+  "question": "배합 A와 B의 쿠키 경도(N)는 어떻게 다른가? (제품 테스트용 합성 시나리오)",
+  "groups": ["A", "B"],
+  "response": {"name": "경도", "unit": "N"},
+  "experimental_unit": "제조 배치",
+  "planned_batches": [
+    {"batch_id": "A1", "formulation": "A", "production_date": "2026-11-23"},
+    {"batch_id": "A2", "formulation": "A", "production_date": "2026-11-24"},
+    {"batch_id": "A3", "formulation": "A", "production_date": "2026-11-25"},
+    {"batch_id": "B1", "formulation": "B", "production_date": "2026-11-23"},
+    {"batch_id": "B2", "formulation": "B", "production_date": "2026-11-24"},
+    {"batch_id": "B3", "formulation": "B", "production_date": "2026-11-25"}
+  ],
+  "replicates_per_batch": 1,
+  "owner": "연구자1(가상)",
+  "planned_period": {"start": "2026-11-23", "end": "2026-12-04"},
+  "review_status": "검토 중"
+}

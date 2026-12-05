@@ -1,0 +1,10 @@
+[
+  {"id": "T1", "name": "배치 제조(A1–B3)", "assignee": "연구자1", "planned_start": "2026-11-23", "planned_end": "2026-11-25",
+   "actual_start": "2026-11-23", "actual_end": "2026-11-26", "status": "완료", "deviation": "오븐 예열 지연으로 B3 하루 늦게 완료", "predecessors": [], "kind": "work"},
+  {"id": "T2", "name": "경도 측정", "assignee": "연구자1", "planned_start": "2026-11-26", "planned_end": "2026-11-27",
+   "actual_start": "2026-11-27", "actual_end": "2026-11-27", "status": "완료", "deviation": "", "predecessors": ["T1"], "kind": "work"},
+  {"id": "T3", "name": "데이터 검토·승인(v1)", "assignee": "연구자1", "planned_start": "2026-11-30", "planned_end": "2026-12-02",
+   "actual_start": "2026-11-30", "actual_end": null, "status": "진행", "deviation": "", "predecessors": ["T2"], "kind": "approval"},
+  {"id": "M1", "name": "랩미팅 발표", "assignee": "연구자1", "planned_start": "2026-12-08", "planned_end": "2026-12-08",
+   "actual_start": null, "actual_end": null, "status": "대기", "deviation": "", "predecessors": ["T3"], "kind": "meeting"}
+]

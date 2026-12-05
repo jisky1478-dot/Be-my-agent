@@ -1,0 +1,46 @@
+# 검증 기록 — 2026-12-05 (Asia/Seoul)
+
+환경: Linux 컨테이너, Python 3.13.18, python-pptx 1.0.2, pytest 9.1.1, LibreOffice(렌더링 확인용).
+명령: `python -m pytest -v` → **23 passed**. 데모: `LABTRACE_NOW=2026-12-07T10:00:00 python -m labtrace --home labhome demo`.
+
+## 코드 수준 검증 (자동 테스트)
+| 시험 | 기대값 | 실제 관측값 | 결과 | 근거 |
+|---|---|---|---|---|
+| v1 수치 | A 12 N·배치 3·측정 3 / B 17 N·3·3 | 같음 (A 배치 간 SD 2.0) | 통과 | `test_v1_values_and_counts` |
+| v1 보고서 | 5개 절, 배치 수·측정 수 별도 표기, 승인본 표시 | 같음 | 통과 | `test_v1_published_report_and_5_slide_deck` |
+| v1 PPTX 구조 | 5장, 제목 순서, 모든 장에 '버전 v1·승인본', 그림 캡션 | 같음 (python-pptx로 다시 읽어 확인) | 통과 | 같은 테스트 |
+| 원본 비임베드 | embeddings/xlsx/csv 없음, 측정표 문자열 없음 | 없음 | 통과 | `test_v1_deck_has_no_embedded_raw_data` |
+| v2 수치 | A 12 N·배치 1·측정 3, B 17 N·3·3, A 배치 간 변동 = 추정 불가(None, 0 아님) | 같음 | 통과 | `test_v2_expected_values` |
+| v2 원본 불변 | 측정값·원본 해시 동일, 배치 연결만 변경 | 같음 | 통과 | `test_v2_measurements_unchanged_only_batch_link` |
+| 유의성 자동 주장 금지 | "유의하다/효과가 있다" 없음 | 없음 ("유의성 검정 하지 않음"만 있음) | 통과 | `test_v2_expected_values` |
+| v2는 초안, v1 바이트 보존 | v2 미발행, v1 파일 해시 불변 | 같음 | 통과 | `test_v2_is_draft_and_v1_bytes_preserved` |
+| 영향 지도: 재검토 대상 | A 캡션·A 막대·count.A·A/B 비교·연구자 해석·A 한계, 슬라이드 3·4 | 모두 '재검토 필요' (+ mean.A, decision.next, 슬라이드 5, 정정 기록) | 통과 | `test_impact_map_identifies_exactly_the_right_items` |
+| 영향 지도: 오인 금지 | B 막대·count.B·mean.B·B 한계·질문·설계, 슬라이드 1 | 모두 '영향 없음'; `B.*` 키 변경 0 | 통과 | 같은 테스트 |
+| 변경 이유·출처 | m2·m3 배치 A2/A3→A1, 사유·정정자 | 표시됨 | 통과 | 같은 테스트 |
+| 승인 후 각각 재현 | v1·v2 모두 재생성 바이트 해시 = manifest | 일치 | 통과 | `test_after_approval_both_versions_reproduce` |
+| 승인본 불변·승인은 사람 | 승인본 수정/재발행 거부, 확인·이름 없으면 승인 거부 | 거부됨 | 통과 | `test_approved_version_is_immutable`, `test_approval_requires_explicit_human_confirmation` |
+| 단위 없는 행 | 조용히 포함 안 함(보류) | m7 보류, 그래프 점에 없음 | 통과 | `test_unitless_row_not_silently_included` |
+| 빈칸 ≠ 0 | 값 None, 보류 | 같음 | 통과 | `test_blank_is_not_zero` |
+| 무단 제외 금지 | 자동 제외 0, 보류 행 있으면 승인 차단, 사유 없는 제외 거부 | 같음; 사유를 남겨 처리한 뒤 승인 성공 | 통과 | `test_no_exclusion_without_user_and_blocks_approval` |
+| 중복 후보 | 표시만, 포함 유지 | m5·m10 표시, 포함 | 통과 | `test_duplicate_candidate_flagged_not_removed` |
+| 미완료 주간 | '없는 것'·'결정 요청' 출력, 그림 없음, 5장 덱 | 같음 | 통과 | `test_incomplete_week_still_outputs_missing_and_decisions` |
+| 중복 알림 없음 | 2회 실행해도 1건 | 1건; 기한 변경 시 낡은 알림 해제 후 새 알림 1건, 완료 시 해제 | 통과 | `test_no_duplicate_notifications_and_stale_cleared` |
+| 기한 경과 ≠ 완료 | '진행 (기한 경과)' | 같음 | 통과 | `test_overdue_is_not_done` |
+| 원본 변경/삭제 | '검증 실패', 계산·승인 차단 | 같음 (0444 확인) | 통과 | `test_raw_changed_or_missing_is_verification_failure` |
+| 승인 후 원본 변조 | 재현 '검증 실패' | 같음 | 통과 | `test_reproduce_fails_if_raw_tampered_after_approval` |
+| 설계 카드 점검 | 빠진 항목·제조일 교란·배치 1개 질문 | 같음 | 통과 | `test_design_card_questions` |
+| 실험 단위 미확정 | 추론 안 함, n 정의 안 함 | 같음 | 통과 | `test_experimental_unit_missing_not_inferred` |
+| 지원 외 형식 | 거부 | FormatError | 통과 | `test_wrong_format_rejected` |
+
+## 수동 확인 (이번 세션에서 실행)
+| 항목 | 방법 | 결과 |
+|---|---|---|
+| PPTX가 실제로 열림 | LibreOffice로 PDF→PNG 렌더, v1 승인본·v2 초안 5장 육안 확인 | 열림. 그림·캡션·꼬리말 버전 표시 정상. v2 초안에 '초안 — 검토 전' 빨간 표시, ⚠재검토 표시 위치 정상 |
+| 웹 UI | `serve` 후 5개 경로 HTTP 200, 경로 조작 400, 확인 없는 승인 POST 거부 | 정상 |
+| 영향 지도 화면 | Playwright 스크린샷 | 표시 정상(재검토 항목 우선 정렬) |
+| CLI | `verify` 통과(exit 0), `approve` (`--yes` 없이) 거부(exit 1) | 정상 |
+
+## 미실행 / 미검증
+- **현장 검증 미실행**: 실제 연구자가 쓰기 편한지, 입력 부담, 시간 감소율, 불필요 경고 비율. 사용자 수치가 없습니다.
+- Microsoft PowerPoint에서 열어 보지는 않았습니다(LibreOffice로만 확인). 'Malgun Gothic'이 없는 환경에서는 대체 글꼴이 쓰입니다.
+- 경쟁 도구 문서는 다시 확인하지 못했습니다(docs/DECISIONS.md §4).

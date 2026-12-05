@@ -1,0 +1,11 @@
+measurement_id,formulation,batch_id,value,unit
+m1,A,A1,10,N
+m2,A,A2,12,N
+m3,A,A3,14,N
+m4,B,B1,15,N
+m5,B,B2,17,N
+m6,B,B3,19,N
+m7,B,B3,21,
+m8,A,A1,,N
+m9,B,,16,N
+m10,B,B2,17,N
