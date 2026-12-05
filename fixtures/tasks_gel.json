@@ -1,0 +1,10 @@
+[
+  {"id": "T1", "name": "겔 제조(C05/C10 각 2배치)", "assignee": "연구자1", "planned_start": "2026-11-16", "planned_end": "2026-11-18",
+   "actual_start": "2026-11-16", "actual_end": "2026-11-18", "status": "완료", "deviation": "", "predecessors": [], "kind": "work"},
+  {"id": "T2", "name": "텍스처 분석기 겔 강도 측정", "assignee": "연구자1", "planned_start": "2026-11-19", "planned_end": "2026-11-20",
+   "actual_start": "2026-11-19", "actual_end": "2026-11-20", "status": "완료", "deviation": "프로브 교체로 C10-2 측정 30분 지연", "predecessors": ["T1"], "kind": "work"},
+  {"id": "T3", "name": "냉장 보관 7일 후 재측정", "assignee": "연구자1", "planned_start": "2026-12-09", "planned_end": "2026-12-10",
+   "actual_start": null, "actual_end": null, "status": "대기", "deviation": "", "predecessors": ["T2"], "kind": "work"},
+  {"id": "M1", "name": "중간 보고", "assignee": "연구자1", "planned_start": "2026-12-11", "planned_end": "2026-12-11",
+   "actual_start": null, "actual_end": null, "status": "대기", "deviation": "", "predecessors": ["T3"], "kind": "meeting"}
+]

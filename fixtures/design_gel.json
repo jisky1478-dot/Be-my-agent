@@ -1,0 +1,17 @@
+{
+  "title": "한천 겔 강도(농도별)",
+  "question": "한천 농도 0.5%(C05)와 1.0%(C10)에서 겔 강도(g)는 어떻게 다른가? (제품 테스트용 합성 시나리오)",
+  "groups": ["C05", "C10"],
+  "response": {"name": "겔 강도", "unit": "g"},
+  "experimental_unit": "겔 제조 배치",
+  "planned_batches": [
+    {"batch_id": "C05-1", "formulation": "C05", "production_date": "2026-11-16"},
+    {"batch_id": "C10-1", "formulation": "C10", "production_date": "2026-11-16"},
+    {"batch_id": "C05-2", "formulation": "C05", "production_date": "2026-11-18"},
+    {"batch_id": "C10-2", "formulation": "C10", "production_date": "2026-11-18"}
+  ],
+  "replicates_per_batch": 2,
+  "owner": "연구자1(가상)",
+  "planned_period": {"start": "2026-11-16", "end": "2026-12-11"},
+  "review_status": "검토 중"
+}

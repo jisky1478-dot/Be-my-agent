@@ -13,7 +13,7 @@ from conftest import FX
 @pytest.fixture
 def dirty(home):
     raw = import_raw(home, FX / "cookie_hardness_dirty.csv", "연구자1")
-    versions.create(home, "d1", raw, "연구자1")
+    versions.create(home, "cookie", "d1", raw, "연구자1")
     return home
 
 
@@ -77,11 +77,11 @@ def test_no_duplicate_notifications_and_stale_cleared(home):
     n_rows = home.one("SELECT COUNT(*) c FROM notifications")["c"]
     assert n_rows == 1
     # 기한 변경 → 낡은 알림 해제, 새 조건이면 새 알림 1개
-    schedule.update_task(home, "T3", "연구자1", planned_end="2026-12-07")
+    schedule.update_task(home, "cookie", "T3", "연구자1", planned_end="2026-12-07")
     c = schedule.run_notifications(home, on)
     assert len(c["resolved"]) == 1 and len(c["created"]) == 1 and len(c["open"]) == 1
     # 완료 → 해제
-    schedule.update_task(home, "T3", "연구자1", status="완료", actual_end="2026-12-07")
+    schedule.update_task(home, "cookie", "T3", "연구자1", status="완료", actual_end="2026-12-07")
     d = schedule.run_notifications(home, on)
     assert d["open"] == [] and len(d["resolved"]) == 1
 
@@ -97,7 +97,7 @@ def test_no_notification_when_not_affecting_meeting(home):
 
 def test_raw_changed_or_missing_is_verification_failure(home):
     raw = import_raw(home, FX / "cookie_hardness_v1.csv", "연구자1")
-    versions.create(home, "v1", raw, "연구자1")
+    versions.create(home, "cookie", "v1", raw, "연구자1")
     p = home.path / home.one("SELECT stored_path FROM raw_files WHERE id=?", (raw,))["stored_path"]
     assert os.stat(p).st_mode & 0o222 == 0                 # 읽기 전용
     os.chmod(p, 0o644)
@@ -115,7 +115,7 @@ def test_raw_changed_or_missing_is_verification_failure(home):
 
 def test_reproduce_fails_if_raw_tampered_after_approval(home):
     raw = import_raw(home, FX / "cookie_hardness_v1.csv", "연구자1")
-    versions.create(home, "v1", raw, "연구자1")
+    versions.create(home, "cookie", "v1", raw, "연구자1")
     versions.approve(home, "v1", "연구자1", confirm=True)
     p = home.path / home.one("SELECT stored_path FROM raw_files WHERE id=?", (raw,))["stored_path"]
     os.chmod(p, 0o644); p.write_text("tampered")
@@ -132,10 +132,10 @@ def test_design_card_questions():
 
 
 def test_experimental_unit_missing_not_inferred(home):
-    d = versions.get_design(home); d["experimental_unit"] = None
-    versions.set_design(home, d, "연구자1")
+    d = versions.get_design(home, "cookie"); d["experimental_unit"] = None
+    versions.set_design(home, "cookie", d, "연구자1")
     raw = import_raw(home, FX / "cookie_hardness_v1.csv", "연구자1")
-    versions.create(home, "u1", raw, "연구자1")
+    versions.create(home, "cookie", "u1", raw, "연구자1")
     txt = " ".join(e["text"] for e in versions.context(home, "u1")["elements"])
     assert "실험 단위 미확정" in txt and "표본수(n)는 정의하지 않음" in txt
 
@@ -144,6 +144,6 @@ def test_wrong_format_rejected(home, tmp_path):
     from labtrace.dataset import FormatError
     p = tmp_path / "bad.csv"; p.write_text("m1,A,A1,10\n")
     raw = import_raw(home, p, "연구자1")
-    versions.create(home, "b1", raw, "연구자1")
+    versions.create(home, "cookie", "b1", raw, "연구자1")
     with pytest.raises(FormatError):
         versions.context(home, "b1")

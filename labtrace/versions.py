@@ -20,18 +20,20 @@ class ApprovalError(Exception):
     pass
 
 
-def get_design(home) -> dict:
-    r = home.one("SELECT json FROM design WHERE id=1")
+def get_design(home, exp: str) -> dict:
+    r = home.one("SELECT json FROM design WHERE experiment_id=?", (exp,))
     return json.loads(r["json"]) if r else {}
 
 
-def set_design(home, d: dict, by: str):
-    home.x("INSERT OR REPLACE INTO design VALUES(1,?,?)", (json.dumps(d, ensure_ascii=False), now_iso()))
-    home.audit(by, "set_design", {"sha256": sha256_obj(d)})
+def set_design(home, exp: str, d: dict, by: str):
+    from .experiments import ensure
+    ensure(home, exp, d.get("title"), d.get("owner"))
+    home.x("INSERT OR REPLACE INTO design VALUES(?,?,?)", (exp, json.dumps(d, ensure_ascii=False), now_iso()))
+    home.audit(by, "set_design", {"experiment": exp, "sha256": sha256_obj(d)})
 
 
-def schedule_snapshot(home) -> dict:
-    return {"as_of": today().isoformat(), "tasks": schedule.list_tasks(home)}
+def schedule_snapshot(home, exp: str) -> dict:
+    return {"as_of": today().isoformat(), "tasks": schedule.list_tasks(home, exp)}
 
 
 def get_version(home, vid) -> dict:
@@ -44,20 +46,32 @@ def get_version(home, vid) -> dict:
     return d
 
 
-def list_versions(home) -> list[dict]:
-    return [get_version(home, r["id"]) for r in home.q("SELECT id FROM versions ORDER BY created_at, id")]
+def list_versions(home, exp: str | None = None) -> list[dict]:
+    rows = (home.q("SELECT id FROM versions WHERE experiment_id=? ORDER BY created_at, rowid", (exp,)) if exp
+            else home.q("SELECT id FROM versions ORDER BY created_at, rowid"))
+    return [get_version(home, r["id"]) for r in rows]
 
 
-def create(home, vid, raw_id, by, rules=None, parent=None, reason="최초 버전") -> dict:
+def latest(home, exp: str) -> dict:
+    """{'approved': 최신 승인본 또는 None, 'draft': 최신 초안 또는 None}"""
+    vs = list_versions(home, exp)
+    ap = [v for v in vs if v["status"] == "approved"]
+    dr = [v for v in vs if v["status"] == "draft"]
+    return {"approved": ap[-1] if ap else None, "draft": dr[-1] if dr else None}
+
+
+def create(home, exp, vid, raw_id, by, rules=None, parent=None, reason="최초 버전") -> dict:
     if home.one("SELECT id FROM versions WHERE id=?", (vid,)):
         raise ValueError(f"이미 있는 버전 ID: {vid}")
+    if not get_design(home, exp):
+        raise ValueError(f"실험 {exp}의 설계 카드가 없습니다. 먼저 design으로 등록하세요.")
     require_raw(home, raw_id)
     rules = copy.deepcopy(rules or EMPTY_RULES)
-    home.x("INSERT INTO versions(id,parent_id,raw_file_id,rules_json,design_json,schedule_json,status,created_by,created_at,change_reason)"
-           " VALUES(?,?,?,?,?,?,?,?,?,?)",
-           (vid, parent, raw_id, json.dumps(rules, ensure_ascii=False), json.dumps(get_design(home), ensure_ascii=False),
-            json.dumps(schedule_snapshot(home), ensure_ascii=False), "draft", by, now_iso(), reason))
-    home.audit(by, "create_version", {"id": vid, "raw": raw_id, "parent": parent, "reason": reason})
+    home.x("INSERT INTO versions(id,experiment_id,parent_id,raw_file_id,rules_json,design_json,schedule_json,status,created_by,created_at,change_reason)"
+           " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+           (vid, exp, parent, raw_id, json.dumps(rules, ensure_ascii=False), json.dumps(get_design(home, exp), ensure_ascii=False),
+            json.dumps(schedule_snapshot(home, exp), ensure_ascii=False), "draft", by, now_iso(), reason))
+    home.audit(by, "create_version", {"experiment": exp, "id": vid, "raw": raw_id, "parent": parent, "reason": reason})
     return get_version(home, vid)
 
 
@@ -102,7 +116,7 @@ def propose(home, base_vid, new_vid, by, reason, corrections=(), exclusions=()) 
     """승인본(또는 초안)에서 정정 초안을 만든다. 측정값 원본은 그대로, 규칙만 추가."""
     _need(reason, by)
     base = get_version(home, base_vid)
-    v = create(home, new_vid, base["raw_file_id"], by, rules=base["rules"], parent=base_vid, reason=reason)
+    v = create(home, base["experiment_id"], new_vid, base["raw_file_id"], by, rules=base["rules"], parent=base_vid, reason=reason)
     for row_ref, field, to in corrections:
         add_correction(home, new_vid, row_ref, field, to, reason, by)
     for row_ref in exclusions:
@@ -112,16 +126,30 @@ def propose(home, base_vid, new_vid, by, reason, corrections=(), exclusions=()) 
 
 # ---------- 결과·문서 컨텍스트 (결정적) ----------
 
-def context(home, vid) -> dict:
+def hypothetical_rules(base_rules: dict, corrections=(), exclusions=(), reason="가정(저장 안 함)", by="가정") -> dict:
+    r = copy.deepcopy(base_rules)
+    for row_ref, field, to in corrections:
+        r["corrections"].append({"row_ref": row_ref, "field": field, "to": to, "reason": reason, "by": by})
+    for row_ref in exclusions:
+        r["exclusions"].append({"row_ref": row_ref, "reason": reason, "by": by})
+    return r
+
+
+def context(home, vid, rules: dict | None = None) -> dict:
+    """rules를 주면 저장하지 않는 '가정' 컨텍스트(무엇을 고쳐야 하는지 미리 보기용)."""
     v = get_version(home, vid)
+    if rules is not None:
+        v = {**v, "id": f"{vid}(가정)", "status": "draft", "parent_id": vid, "rules": rules,
+             "change_reason": "가정: 저장되지 않은 미리 보기"}
     raw_path = require_raw(home, v["raw_file_id"])
     raw_bytes = raw_path.read_bytes()
-    rows = apply_rules(parse_csv(raw_bytes.decode("utf-8-sig")), v["rules"])
-    meta = {"version": vid, "raw_sha256": sha256_bytes(raw_bytes), "rules_sha256": sha256_obj(v["rules"])}
+    unit = (v["design"].get("response") or {}).get("unit")
+    rows = apply_rules(parse_csv(raw_bytes.decode("utf-8-sig")), v["rules"], {unit} if unit else None)
+    meta = {"version": v["id"], "raw_sha256": sha256_bytes(raw_bytes), "rules_sha256": sha256_obj(v["rules"])}
     result = analysis.compute(rows, v["design"], meta)
     els = claims.build(result, v["design"], v["schedule"], v["rules"])
     prov = {
-        "버전": vid, "상위 버전": v["parent_id"] or "—", "변경 사유": v["change_reason"],
+        "실험": v["experiment_id"], "버전": v["id"], "상위 버전": v["parent_id"] or "—", "변경 사유": v["change_reason"],
         "작성자": v["created_by"], "원본 파일 ID": v["raw_file_id"], "원본 sha256": meta["raw_sha256"],
         "정제 규칙 sha256": meta["rules_sha256"], "설계 스냅샷 sha256": sha256_obj(v["design"]),
         "진행표 스냅샷 sha256": sha256_obj(v["schedule"]), "결과 객체 sha256": sha256_obj(result),

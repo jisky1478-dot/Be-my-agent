@@ -8,7 +8,7 @@ import urllib.parse
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from . import design as design_mod, impact, schedule, versions
+from . import brief as brief_mod, design as design_mod, experiments, impact, locate, schedule, search, versions
 from .rawstore import verify_raw
 
 CSS = """body{font-family:'Malgun Gothic',sans-serif;max-width:1100px;margin:1.5em auto;padding:0 1em;color:#222}
@@ -19,26 +19,80 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.3
 
 def page(title, body):
     return (f"<!DOCTYPE html><html lang='ko'><head><meta charset='utf-8'><title>{escape(title)}</title><style>{CSS}</style></head>"
-            f"<body><nav><a href='/'>개요</a><a href='/versions'>버전</a></nav><h1>{escape(title)}</h1>{body}</body></html>")
+            f"<body><nav><a href='/'>개요</a><a href='/versions'>버전</a><a href='/brief?week=this'>이번 주 일정 정리</a>"
+            f"<form action='/search' style='display:inline'><input name='q' placeholder='자료 찾기: m2, A1, 겔 강도…' size='30'> <button>찾기</button></form>"
+            f"</nav><h1>{escape(title)}</h1>{body}</body></html>")
 
 
 def overview(home):
-    d = versions.get_design(home)
+    b = ["<h2>실험</h2><table><tr><th>실험</th><th>질문</th><th>최신 승인본</th><th>초안</th><th>즉시 정리</th></tr>"]
+    for e in experiments.list_experiments(home):
+        d = versions.get_design(home, e["id"])
+        lv = versions.latest(home, e["id"])
+        b.append(f"<tr><td><a href='/exp/{escape(e['id'])}'>{escape(e['title'])}</a><br><code>{escape(e['id'])}</code></td>"
+                 f"<td>{escape(d.get('question', ''))}</td><td>{lv['approved']['id'] if lv['approved'] else '—'}</td>"
+                 f"<td>{lv['draft']['id'] if lv['draft'] else '—'}</td><td><a href='/brief?exp={escape(e['id'])}'>정리하기</a></td></tr>")
+    b.append("</table><h2>알림(앱 내부)</h2><ul>")
+    b += [f"<li>{escape(n['message'])}</li>" for n in schedule.open_notifications(home)] or ["<li>없음</li>"]
+    b.append("</ul><form method='post' action='/notify'><button>알림 갱신</button></form>")
+    b.append("<h2>어디를 고쳐야 하나</h2><form action='/where'>측정행 <input name='row' size='6'> 또는 배치 <input name='batch' size='6'> "
+             "<button>위치 찾기</button></form>")
+    return page("연구 자료 개요", "".join(b))
+
+
+def exp_page(home, exp):
+    d = versions.get_design(home, exp)
     qs = design_mod.check(d)
-    b = ["<h2>설계 카드</h2><table>"]
+    b = [f"<p><a href='/brief?exp={escape(exp)}'>▶ 이 실험 즉시 정리</a></p><h2>설계 카드</h2><table>"]
     for k, label in design_mod.FIELDS:
         b.append(f"<tr><th>{label}</th><td><code>{escape(str(d.get(k, '')))}</code></td></tr>")
     b.append("</table><h3>설계 점검 질문</h3><ul>" + ("".join(f"<li>{escape(q)}</li>" for q in qs) or "<li>없음</li>") + "</ul>")
     b.append("<h2>진행표</h2><table><tr><th>ID</th><th>작업</th><th>담당</th><th>예정</th><th>실제</th><th>상태</th><th>일탈</th><th>선행</th></tr>")
-    for t in schedule.list_tasks(home):
+    for t in schedule.list_tasks(home, exp):
         st = schedule.display_status(t)
         b.append(f"<tr><td>{t['id']}</td><td>{escape(t['name'])}</td><td>{escape(t['assignee'] or '')}</td>"
                  f"<td>{t['planned_start']}~{t['planned_end']}</td><td>{t['actual_start'] or '—'}~{t['actual_end'] or '—'}</td>"
                  f"<td class='{'bad' if '경과' in st else ''}'>{escape(st)}</td><td>{escape(t['deviation'])}</td><td>{','.join(t['predecessors'])}</td></tr>")
-    b.append("</table><h2>알림(앱 내부)</h2><ul>")
-    b += [f"<li>{escape(n['message'])}</li>" for n in schedule.open_notifications(home)] or ["<li>없음</li>"]
-    b.append("</ul><form method='post' action='/notify'><button>알림 갱신</button></form>")
-    return page("연구 진행 개요", "".join(b))
+    b.append("</table>")
+    return page(experiments.get(home, exp)["title"], "".join(b))
+
+
+def search_page(home, q):
+    if not q.strip():
+        return page("자료 찾기", "<p>검색어를 입력하세요.</p>")
+    res = search.search(home, q, limit=100)
+    b = [f"<p>{res['count']}건 · {res['elapsed_ms']} ms</p><table><tr><th>종류</th><th>실험/버전</th><th>위치</th><th>내용</th></tr>"]
+    for d in res["results"]:
+        link = f"<br><a href='/files/{escape(d['path'])}'>열기</a>" if d.get("path") else ""
+        lab = f"[{escape(d['label'])}] " if d.get("label") else ""
+        b.append(f"<tr><td>{d['kind']}</td><td>{escape(d['exp'])}/{escape(','.join(d['versions']))}<br><small>{escape(d.get('role', ''))}</small></td>"
+                 f"<td>{escape(d['where'])}{link}</td><td>{lab}{escape(d['text'][:200])}</td></tr>")
+    return page(f"자료 찾기: {q}", "".join(b) + "</table>")
+
+
+def brief_page(home, q):
+    on = versions.today()
+    if q.get("week"):
+        st, en = brief_mod.week_range(on, q["week"])
+        b = brief_mod.schedule_brief(home, st, en, on)
+    else:
+        b = brief_mod.experiment_brief(home, q["exp"], on)
+    f = brief_mod.save(home, b)
+    html = brief_mod.md_to_html(b["markdown"], "정리")
+    body = html[html.index("<body>") + 6:html.index("</body>")]
+    return page("즉시 정리", f"<p>소요 {b['elapsed_ms']} ms · 저장: <code>{escape(f['md'])}</code></p>"
+                f"<h3>복사용 텍스트</h3><textarea rows='14' style='width:100%'>{escape(b['markdown'])}</textarea>{body}")
+
+
+def where_page(home, q):
+    res = locate.locate(home, row=q.get("row") or None, batch=q.get("batch") or None)
+    b = []
+    for h in res["hits"]:
+        b.append(f"<h2>{escape(h['experiment'])} / {escape(h['version'])} ({escape(h['role'])})</h2>"
+                 f"<p>슬라이드 {', '.join(map(str, h['slides'])) or '—'} · 보고서 {escape(' / '.join(h['sections']))}</p><ul>")
+        b += [f"<li>[{escape(e['label'])}] <code>{e['id']}</code> {escape(e['text'])}</li>" for e in h["elements"]]
+        b.append("</ul>")
+    return page("어디를 고쳐야 하나", "".join(b) or "<p>해당 자료가 쓰인 버전이 없습니다.</p>")
 
 
 def version_list(home):
@@ -97,6 +151,14 @@ class H(BaseHTTPRequestHandler):
         try:
             if u.path == "/":
                 return self._send(overview(self.home))
+            if u.path.startswith("/exp/"):
+                return self._send(exp_page(self.home, u.path.split("/")[-1]))
+            if u.path == "/search":
+                return self._send(search_page(self.home, q.get("q", "")))
+            if u.path == "/brief":
+                return self._send(brief_page(self.home, q))
+            if u.path == "/where":
+                return self._send(where_page(self.home, q))
             if u.path == "/versions":
                 return self._send(version_list(self.home))
             if u.path.startswith("/version/"):

@@ -10,7 +10,7 @@ import io
 from collections import Counter
 
 REQUIRED_COLS = ["measurement_id", "formulation", "batch_id", "value", "unit"]
-ALLOWED_UNITS = {"N"}  # 첫 버전: 경도(N)만. 단위 환산은 하지 않는다.
+ALLOWED_UNITS = {"N"}  # 기본값. 실제로는 설계 카드의 반응변수 단위만 허용. 단위 환산은 하지 않는다.
 
 ISSUE_TEXT = {
     "missing_unit": "단위 없음",
@@ -60,8 +60,9 @@ def _num(v):
         return None
 
 
-def apply_rules(raw_rows: list[dict], rules: dict) -> list[dict]:
+def apply_rules(raw_rows: list[dict], rules: dict, allowed_units: set | None = None) -> list[dict]:
     """원본 행 + 규칙 → 정제 행(파생본). 원본 리스트는 변경하지 않는다."""
+    allowed_units = allowed_units or ALLOWED_UNITS
     corrections = rules.get("corrections", [])
     exclusions = {e["row_ref"]: e for e in rules.get("exclusions", [])}
     known = {r["row_ref"] for r in raw_rows}
@@ -85,7 +86,7 @@ def apply_rules(raw_rows: list[dict], rules: dict) -> list[dict]:
         issues = []
         if not row["unit"]:
             issues.append("missing_unit")
-        elif row["unit"] not in ALLOWED_UNITS:
+        elif row["unit"] not in allowed_units:
             issues.append("unknown_unit")
         if row["value"] is None:
             issues.append("missing_value")

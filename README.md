@@ -1,8 +1,20 @@
-# labtrace — 연구실 실험·보고 추적 시제품 (v0.1, 로컬 단일 사용자)
+# labtrace — 연구자의 시간을 줄여 주는 실험 자료 관리 도구 (v0.2, 로컬 단일 사용자)
 
-> 성공 질문: **발표 직전 데이터의 의미가 바뀌었을 때, 지난 발표를 보존하면서 어떤 그림과 결론을 누가 다시 검토해야 하는지 찾을 수 있는가?**
+## 왜 만드는가 (정체성)
+연구자는 다음 세 순간에 시간을 가장 많이 잃습니다. labtrace는 이 세 순간을 줄이는 것을 목표로 합니다.
 
-설계 카드 → 진행표·알림 → CSV 원본(읽기 전용) → 정제 규칙 → 결과 객체 → 그림·보고서(HTML)·5장 PPTX → 정정 초안 → **수정 영향 지도**를 한 흐름으로 잇는 최소 시제품입니다.
+| 순간 | 지금 하는 일 | labtrace |
+|---|---|---|
+| ① 예전 자료를 다시 찾을 때 | 폴더·엑셀·PPT를 하나씩 열어 봄 | `find` — 모든 실험의 측정행·문장·슬라이드·일정·정정 사유를 한 번에 검색하고, **어느 버전·보고서 절·슬라이드에 있는지** 함께 보여 줌 |
+| ② 고쳐야 하는데 어디를 고칠지 찾을 때 | 보고서와 발표를 처음부터 다시 읽음 | `where` — 측정행·배치·배합이 쓰인 문장·그림·슬라이드 목록. `--set`으로 **고치기 전에 가정 미리 보기**(저장 안 함). 고친 뒤에는 `impact`로 영향 지도 확인 |
+| ③ "그 실험/이번 주 일정 정리해 줘"라는 요청을 받았을 때 | 자료를 모아 새로 작성함 | `brief` — 질문·현재 상태·핵심 수치(라벨 포함)·초안에서 바뀌는 점·일정(기한 경과, 다가오는 마감)·결정 필요·파일 위치를 **바로 붙여 넣을 수 있는 텍스트**로 냄 |
+
+이 세 기능은 아래 원칙 위에서 작동합니다. 이 원칙이 있어야 찾은 자료와 정리한 수치를 믿을 수 있습니다.
+- 원본은 읽기 전용으로 둡니다.
+- 정정은 사유와 함께 새 버전으로만 합니다.
+- 승인본은 바꾸지 않습니다.
+- 수치는 코드가 계산합니다.
+
 모든 예시는 **합성 데이터**입니다. 라이브 AI·API 키·외부 전송 없이 작동합니다.
 
 ## 요구 사항
@@ -13,13 +25,45 @@
 pip install python-pptx pytest
 ```
 
-## 바로 실행 (고정 합격 시험 시나리오)
+## 바로 실행 (데모: 실험 2개)
 
 ```bash
 LABTRACE_NOW=2026-12-07T10:00:00 python -m labtrace --home labhome demo
 ```
 
-v1 승인·발행 → v2 정정 초안(m2·m3 → A1) → 영향 지도가 터미널에 출력됩니다. 생성물:
+쿠키 경도(`cookie`: v1 승인 → v2 정정 초안)와 한천 겔 강도(`gel`: g1 승인) 두 실험을 만든 뒤, ① `find`, ② `where`, ③ `brief`를 차례로 보여 줍니다.
+
+### 시간 단축 3종 명령
+
+```bash
+python -m labtrace --home labhome find m2
+```
+
+```bash
+python -m labtrace --home labhome find 배치 간 변동 --kind 문장 --latest
+```
+
+```bash
+python -m labtrace --home labhome where --row m2
+```
+
+```bash
+python -m labtrace --home labhome where --version v1 --set m4.value=25
+```
+
+```bash
+python -m labtrace --home labhome brief cookie
+```
+
+```bash
+python -m labtrace --home labhome brief --week this
+```
+
+- `find`: 검색어를 모두 포함하는 자료를 찾습니다(AND). ID가 정확히 일치하는 결과가 먼저 나오고, 여러 버전에 같은 내용이 있으면 하나로 묶습니다. 옵션: `--kind`(실험/설계/작업/버전/문장/측정행/원본/알림), `--since`, `--until`, `--only-exp`.
+- `where`: 버전마다 그 자료에 의존하는 문장·그림·보고서 절·슬라이드·파일 경로를 보여 줍니다. `--set`/`--exclude`는 가정 미리 보기이며 DB와 파일을 바꾸지 않습니다.
+- `brief`: 실험 하나(`brief <실험ID>`) 또는 기간 일정(`--week this|next|last`, `--from/--to`)을 정리합니다. 결과는 `labhome/briefs/`에 .md/.html로 저장되고, 소요 시간(ms)이 함께 표시됩니다.
+
+생성물:
 
 | 위치 | 내용 |
 |---|---|
@@ -34,7 +78,7 @@ v1 승인·발행 → v2 정정 초안(m2·m3 → A1) → 영향 지도가 터�
 python -m labtrace --home labhome serve
 ```
 
-`http://127.0.0.1:8765/` → 개요(설계 카드·점검 질문·진행표·알림) / 버전 / `v1→v2` 영향 지도 / 승인 폼.
+`http://127.0.0.1:8765/` → 모든 화면 상단의 **자료 찾기** 검색창, 실험 목록과 **정리하기**, **이번 주 일정 정리**, **어디를 고쳐야 하나**(측정행·배치 입력) 화면이 있습니다. 실험별 설계 카드·진행표, 버전, 영향 지도, 승인 폼도 있습니다. 정리 화면에는 복사용 텍스트 상자가 있습니다.
 
 ## 테스트
 
@@ -43,13 +87,14 @@ python -m pytest -q
 ```
 
 ## 직접 쓰는 순서 (CLI)
+실험별 명령에는 `--exp <실험ID>`를 붙입니다(기본값 `main`, 환경 변수 `LABTRACE_EXP`로도 지정 가능). 버전 ID는 홈 전체에서 고유해야 합니다.
 
 ```bash
-python -m labtrace --home labhome design fixtures/design.json --by 연구자1
-python -m labtrace --home labhome tasks fixtures/tasks.json
+python -m labtrace --home labhome --exp cookie design fixtures/design.json --by 연구자1
+python -m labtrace --home labhome --exp cookie tasks fixtures/tasks.json
 python -m labtrace --home labhome notify
 python -m labtrace --home labhome import fixtures/cookie_hardness_dirty.csv --by 연구자1
-python -m labtrace --home labhome create d1 --raw raw-<id> --by 연구자1
+python -m labtrace --home labhome --exp cookie create d1 --raw raw-<id> --by 연구자1
 python -m labtrace --home labhome show d1
 python -m labtrace --home labhome correct d1 m7 unit N --reason "측정기 단위 확인" --by 연구자1
 python -m labtrace --home labhome exclude d1 m8 --reason "측정 실패" --by 연구자1
@@ -63,7 +108,7 @@ python -m labtrace --home labhome verify
 ```
 
 ## CSV 형식 (첫 버전은 이 한 종류만)
-헤더가 정확히 `measurement_id,formulation,batch_id,value,unit` 이어야 합니다. 허용 단위: `N`(환산 없음).
+헤더가 정확히 `measurement_id,formulation,batch_id,value,unit` 이어야 합니다. 허용 단위는 설계 카드에 적은 반응변수 단위 하나뿐입니다(예: N, g). 단위 환산은 하지 않습니다.
 단위 없음·빈칸·배치 불명·ID 중복 → **보류**(분석 미포함 + 승인 차단). 사유를 남긴 정정/제외로만 풀 수 있습니다. 중복 후보는 표시만 합니다.
 
 ## 핵심 규칙
@@ -86,7 +131,9 @@ labtrace/
   versions.py   버전·정정·승인·발행·재현
   impact.py     수정 영향 지도      schedule.py  진행표·알림(중복 없음)
   design.py     설계 카드 점검      web.py    로컬 웹 UI      cli.py
-fixtures/       합성 CSV·설계 카드·진행표
+  experiments.py 여러 실험
+  search.py     ① 다시 찾기        locate.py ② 고칠 곳 찾기     brief.py ③ 즉시 정리
+fixtures/       합성 CSV·설계 카드·진행표 (쿠키 경도, 한천 겔 강도)
 tests/          합격 시험·실패 시험
 docs/           DECISIONS.md(판단 기록) · VERIFICATION.md(검증 표)
 ```

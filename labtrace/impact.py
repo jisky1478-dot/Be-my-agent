@@ -83,7 +83,18 @@ def changed_keys(fb, fn):
 
 
 def compute(home, base_vid, new_vid) -> dict:
-    cb, cn = context(home, base_vid), context(home, new_vid)
+    return compute_ctx(context(home, base_vid), context(home, new_vid))
+
+
+def whatif(home, base_vid, corrections=(), exclusions=()) -> dict:
+    """저장하지 않고 '이렇게 고치면 어디가 바뀌나'를 미리 본다. DB·파일 변경 없음."""
+    from .versions import get_version, hypothetical_rules
+    rules = hypothetical_rules(get_version(home, base_vid)["rules"], corrections, exclusions)
+    return compute_ctx(context(home, base_vid), context(home, base_vid, rules=rules))
+
+
+def compute_ctx(cb, cn) -> dict:
+    base_vid, new_vid = cb["version"]["id"], cn["version"]["id"]
     ck = changed_keys(cb["flat"], cn["flat"])
     eb = {e["id"]: e for e in cb["elements"]}
     en = {e["id"]: e for e in cn["elements"]}
@@ -139,6 +150,7 @@ def to_text(im: dict) -> str:
 def to_html(im: dict) -> str:
     rows = []
     ko = {"approved": "승인본", "draft": "초안·검토 전"}
+    ko[im["new_status"]] = ko.get(im["new_status"], im["new_status"])
     for e in sorted(im["elements"], key=lambda e: e["status"] == "영향 없음"):
         cls = "hit" if e["status"] != "영향 없음" else "ok"
         loc = "<span style='white-space:nowrap'>보고서 " + escape(SECTIONS[e["section"]]) + "</span>" + (f"<br>슬라이드 {e['slide']}" if e["slide"] else "")

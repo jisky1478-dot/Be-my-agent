@@ -1,0 +1,9 @@
+measurement_id,formulation,batch_id,value,unit
+g1,C05,C05-1,182,g
+g2,C05,C05-1,176,g
+g3,C05,C05-2,190,g
+g4,C05,C05-2,186,g
+g5,C10,C10-1,341,g
+g6,C10,C10-1,352,g
+g7,C10,C10-2,330,g
+g8,C10,C10-2,336,g
