@@ -134,6 +134,12 @@ def experiment_brief(home, exp: str, on: date | None = None) -> dict:
     if dr:
         made = (home.path / "drafts" / dr["id"] / "report.html").exists()
         L.append(f"- 초안: drafts/{dr['id']}/report.html" + ("" if made else " (아직 생성 안 됨 → render)"))
+    from .folder_index import list_sources
+    rel = [(src["path"], f) for src in list_sources(home) if src["experiment_id"] == exp for f in src["files"]]
+    if rel:
+        L.append("- 관련 폴더 자료(최근 순):")
+        for root, f in sorted(rel, key=lambda x: x[1]["date_hint"] or "", reverse=True)[:8]:
+            L.append(f"  - {f['date_hint']} [{f['kind']}] {f['relpath']} · {f['status']}")
     L += ["", "_labtrace 자동 정리 · 수치는 결과 객체에서 가져옴 · 해석 문장은 연구자 입력 · 합성 데이터일 수 있음_"]
     return {"kind": "experiment", "exp": exp, "on": on.isoformat(), "markdown": "\n".join(L),
             "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}

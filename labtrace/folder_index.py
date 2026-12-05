@@ -1,0 +1,391 @@
+"""기존 연구 폴더 색인 (읽기 전용): Excel 원자료(.xlsx) · 랩미팅 PPT(.pptx).
+
+원칙
+- 원본 폴더의 파일은 읽기만 한다(쓰기·이동·잠금 파일 생성 없음). 색인 결과는 labtrace DB에만 저장.
+- 다시 색인하면 크기·수정 시각·sha256이 바뀐 파일만 다시 읽는다. 사라진 파일은 '삭제됨'으로 표시하고 지우지 않는다.
+- 지원하지 않는 형식(.xls/.ppt 등)이나 읽기 실패는 숨기지 않고 상태로 남긴다.
+- xlsx는 표준 라이브러리(zipfile+XML)로 읽는다: 공유 문자열·인라인 문자열·수식 캐시값·날짜 서식·1904 날짜 체계.
+  수식에 캐시값이 없으면 '(수식 =…, 계산값 없음)'으로 표시하고 값을 추측하지 않는다.
+- pptx는 python-pptx로 읽는다: 제목·텍스트·표·그룹 도형·차트(제목·계열·항목)·발표자 노트. 이미지 속 글자는 읽지 못한다(개수만 표시).
+"""
+from __future__ import annotations
+
+import os
+import re
+import time
+import zipfile
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from .util import TZ, now_iso, sha256_file
+
+SUPPORTED = {".xlsx": "엑셀", ".xlsm": "엑셀", ".pptx": "PPT"}
+KNOWN_UNSUPPORTED = {".xls": "구형 엑셀(.xls) — .xlsx로 저장하면 색인 가능",
+                     ".ppt": "구형 PPT(.ppt) — .pptx로 저장하면 색인 가능",
+                     ".csv": "CSV — labtrace import로 원본 반입 권장",
+                     ".docx": "Word — 다음 단계 지원 예정", ".hwp": "한글(.hwp) — 미지원"}
+MAX_ROWS_PER_SHEET = 50000
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sources(id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT UNIQUE, experiment_id TEXT,
+  added_at TEXT, last_scan_at TEXT);
+CREATE TABLE IF NOT EXISTS ext_files(id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER, relpath TEXT, kind TEXT,
+  size INTEGER, mtime REAL, sha256 TEXT, status TEXT, message TEXT, scanned_at TEXT, date_hint TEXT, n_chunks INTEGER,
+  UNIQUE(source_id, relpath));
+CREATE TABLE IF NOT EXISTS ext_chunks(file_id INTEGER, ord INTEGER, loc TEXT, text TEXT, text_lower TEXT);
+CREATE INDEX IF NOT EXISTS ext_chunks_file ON ext_chunks(file_id);
+"""
+
+
+def init(home):
+    home.conn.executescript(SCHEMA)
+    home.conn.commit()
+
+
+# ------------------------------------------------------------------ xlsx
+
+def _local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def _children(el, name):
+    return [c for c in el if _local(c.tag) == name]
+
+
+def _text_of(el):
+    """<si>/<is>: 직접 <t> 또는 <r><t> 들을 이어 붙임. 후리가나(<rPh>)는 제외."""
+    out = []
+    for c in el:
+        n = _local(c.tag)
+        if n == "t":
+            out.append(c.text or "")
+        elif n == "r":
+            out += [(t.text or "") for t in c if _local(t.tag) == "t"]
+    return "".join(out)
+
+
+_BUILTIN_DATE = set(range(14, 23)) | {45, 46, 47}
+
+
+def _is_date_fmt(code: str) -> bool:
+    code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", code.lower())
+    return bool(re.search(r"[ymdh]", code)) and "general" not in code
+
+
+def _fmt_num(s: str) -> str:
+    try:
+        x = float(s)
+    except ValueError:
+        return s
+    if x.is_integer() and abs(x) < 1e15:
+        return str(int(x))
+    return f"{x:.10g}"
+
+
+def _col_letters(ref: str) -> str:
+    return re.match(r"[A-Z]+", ref).group(0) if ref and re.match(r"[A-Z]+", ref) else ""
+
+
+def read_xlsx(path: Path) -> list[dict]:
+    """반환: [{loc, text}] — 시트의 행 하나가 한 조각. 첫 행이 글자 위주면 열 이름으로 쓴다."""
+    chunks = []
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        shared = []
+        if "xl/sharedStrings.xml" in names:
+            root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            shared = [_text_of(si) for si in root if _local(si.tag) == "si"]
+        date_styles, date1904 = set(), False
+        if "xl/styles.xml" in names:
+            st = ET.fromstring(z.read("xl/styles.xml"))
+            custom = {}
+            for el in st.iter():
+                if _local(el.tag) == "numFmt":
+                    custom[int(el.get("numFmtId"))] = el.get("formatCode", "")
+            xfs = next((el for el in st if _local(el.tag) == "cellXfs"), None)
+            if xfs is not None:
+                for i, xf in enumerate(_children(xfs, "xf")):
+                    fid = int(xf.get("numFmtId", 0))
+                    if fid in _BUILTIN_DATE or (fid in custom and _is_date_fmt(custom[fid])):
+                        date_styles.add(i)
+        wbx = ET.fromstring(z.read("xl/workbook.xml"))
+        for el in wbx.iter():
+            if _local(el.tag) == "workbookPr" and el.get("date1904") in ("1", "true"):
+                date1904 = True
+        rels = {}
+        relx = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        for r in relx:
+            t = r.get("Target", "")
+            t = t.lstrip("/") if t.startswith("/") else "xl/" + t
+            rels[r.get("Id")] = os.path.normpath(t).replace(os.sep, "/")
+        sheets = []
+        for el in wbx.iter():
+            if _local(el.tag) == "sheet":
+                rid = next((v for k, v in el.attrib.items() if k.endswith("}id")), None)
+                sheets.append((el.get("name"), rels.get(rid)))
+        epoch = date(1904, 1, 1) if date1904 else date(1899, 12, 30)
+        for sname, target in sheets:
+            if not target or target not in names:
+                continue
+            header, n_rows = None, 0
+            for _, row in ET.iterparse(z.open(target)):
+                if _local(row.tag) != "row":
+                    continue
+                rnum = row.get("r", "?")
+                cells = []
+                for c in _children(row, "c"):
+                    t, sidx = c.get("t"), int(c.get("s", 0))
+                    v = next((x.text for x in c if _local(x.tag) == "v"), None)
+                    f = next((x.text for x in c if _local(x.tag) == "f"), None)
+                    if t == "s" and v is not None:
+                        val = shared[int(v)] if int(v) < len(shared) else ""
+                    elif t == "inlineStr":
+                        is_ = next((x for x in c if _local(x.tag) == "is"), None)
+                        val = _text_of(is_) if is_ is not None else ""
+                    elif t == "b":
+                        val = "TRUE" if v == "1" else "FALSE"
+                    elif t in ("str", "e"):
+                        val = v or ""
+                    elif v is not None:
+                        val = _fmt_num(v)
+                        if sidx in date_styles:
+                            try:
+                                d = datetime.combine(epoch, datetime.min.time()) + timedelta(days=float(v))
+                                val = d.date().isoformat() if float(v).is_integer() else d.isoformat(timespec="minutes")
+                            except (ValueError, OverflowError):
+                                pass
+                    elif f:
+                        val = f"(수식 ={f}, 계산값 없음)"
+                    else:
+                        val = ""
+                    if val != "":
+                        cells.append((_col_letters(c.get("r", "")), val))
+                row.clear()
+                if not cells:
+                    continue
+                n_rows += 1
+                if n_rows > MAX_ROWS_PER_SHEET:
+                    chunks.append({"loc": f"시트 '{sname}'", "text": f"(행 {MAX_ROWS_PER_SHEET}개 초과 — 이후 행은 색인하지 않음)"})
+                    break
+                if header is None:
+                    texty = sum(1 for _, v in cells if not re.fullmatch(r"-?[\d.]+(e-?\d+)?", v))
+                    if texty * 2 >= len(cells):
+                        header = dict(cells)
+                        chunks.append({"loc": f"시트 '{sname}' · {rnum}행(열 이름)", "text": " | ".join(v for _, v in cells)})
+                        continue
+                    header = {}
+                parts = [f"{header[col]}: {v}" if header.get(col) else v for col, v in cells]
+                chunks.append({"loc": f"시트 '{sname}' · {rnum}행", "text": " | ".join(parts)})
+    return chunks
+
+
+# ------------------------------------------------------------------ pptx
+
+def read_pptx(path: Path) -> list[dict]:
+    from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    prs = Presentation(str(path))
+    chunks = []
+
+    def walk(shapes, acc, counts):
+        for sh in shapes:
+            if sh.shape_type == MSO_SHAPE_TYPE.GROUP:
+                walk(sh.shapes, acc, counts)
+                continue
+            if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                counts["img"] += 1
+            if getattr(sh, "has_text_frame", False) and sh.has_text_frame:
+                t = sh.text_frame.text.strip()
+                if t:
+                    acc.append(t.replace("\n", " / "))
+            if getattr(sh, "has_table", False) and sh.has_table:
+                for r in sh.table.rows:
+                    acc.append("표: " + " | ".join(c.text.strip() for c in r.cells))
+            if getattr(sh, "has_chart", False) and sh.has_chart:
+                ch = sh.chart
+                parts = []
+                if ch.has_title and ch.chart_title.has_text_frame:
+                    parts.append(ch.chart_title.text_frame.text)
+                try:
+                    plot = ch.plots[0]
+                    parts.append("항목 " + ", ".join(str(c) for c in plot.categories))
+                    for s in plot.series:
+                        parts.append(f"계열 {s.name}: " + ", ".join(_fmt_num(str(v)) for v in s.values))
+                except (IndexError, Exception):
+                    pass
+                acc.append("차트: " + " · ".join(parts))
+
+    for i, s in enumerate(prs.slides, 1):
+        acc, counts = [], {"img": 0}
+        walk(s.shapes, acc, counts)
+        title = s.shapes.title.text.strip() if s.shapes.title is not None and s.shapes.title.has_text_frame else ""
+        if counts["img"]:
+            acc.append(f"(이미지 {counts['img']}개 — 이미지 속 글자는 검색 안 됨)")
+        loc = f"슬라이드 {i}" + (f" '{title}'" if title else "")
+        chunks.append({"loc": loc, "text": " · ".join(acc) or "(텍스트 없음)"})
+        if s.has_notes_slide:
+            nt = s.notes_slide.notes_text_frame.text.strip() if s.notes_slide.notes_text_frame else ""
+            if nt:
+                chunks.append({"loc": f"슬라이드 {i} 발표자 노트", "text": nt.replace("\n", " / ")})
+    return chunks
+
+
+# ------------------------------------------------------------------ scan
+
+_DATE_PATS = [(r"(20\d\d)[-_.](\d\d)[-_.](\d\d)", lambda m: (m[1], m[2], m[3])),
+              (r"(?<!\d)(20\d\d)(\d\d)(\d\d)(?!\d)", lambda m: (m[1], m[2], m[3])),
+              (r"(?<!\d)(2\d)(\d\d)(\d\d)(?!\d)", lambda m: ("20" + m[1], m[2], m[3]))]
+
+
+def date_hint(relpath: str, mtime: float) -> str:
+    name = Path(relpath).name
+    for pat, fn in _DATE_PATS:
+        m = re.search(pat, name)
+        if m:
+            y, mo, d = fn(m)
+            try:
+                return date(int(y), int(mo), int(d)).isoformat()
+            except ValueError:
+                pass
+    return datetime.fromtimestamp(mtime, TZ).date().isoformat()
+
+
+def add_source(home, folder, exp: str | None = None) -> int:
+    init(home)
+    p = Path(folder).expanduser().resolve()
+    if not p.is_dir():
+        raise ValueError(f"폴더가 아님: {p}")
+    if home.path == p or home.path in p.parents:
+        raise ValueError("labtrace 홈 폴더 안은 색인하지 않습니다.")
+    r = home.one("SELECT id FROM sources WHERE path=?", (str(p),))
+    if r:
+        if exp:
+            home.x("UPDATE sources SET experiment_id=? WHERE id=?", (exp, r["id"]))
+        return r["id"]
+    cur = home.x("INSERT INTO sources(path,experiment_id,added_at) VALUES(?,?,?)", (str(p), exp, now_iso()))
+    return cur.lastrowid
+
+
+def scan(home, source_id: int | None = None) -> dict:
+    init(home)
+    t0 = time.perf_counter()
+    rep = {"new": [], "updated": [], "unchanged": 0, "removed": [], "failed": [], "unsupported": [], "skipped": 0}
+    srcs = home.q("SELECT * FROM sources" + (" WHERE id=?" if source_id else ""), (source_id,) if source_id else ())
+    for src in srcs:
+        root = Path(src["path"])
+        seen = set()
+        if not root.is_dir():
+            rep["failed"].append(f"{root}: 폴더를 찾을 수 없음")
+            continue
+        for p in sorted(root.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(root).as_posix()
+            if p.name.startswith(("~$", ".")) or any(part.startswith(".") for part in p.relative_to(root).parts):
+                rep["skipped"] += 1
+                continue
+            ext = p.suffix.lower()
+            if ext not in SUPPORTED and ext not in KNOWN_UNSUPPORTED:
+                rep["skipped"] += 1
+                continue
+            seen.add(rel)
+            st = p.stat()
+            old = home.one("SELECT * FROM ext_files WHERE source_id=? AND relpath=?", (src["id"], rel))
+            if old and old["size"] == st.st_size and old["mtime"] == st.st_mtime and old["status"] != "삭제됨":
+                rep["unchanged"] += 1
+                continue
+            digest = sha256_file(p)
+            if old and old["sha256"] == digest and old["status"] != "삭제됨":
+                home.x("UPDATE ext_files SET mtime=?, size=? WHERE id=?", (st.st_mtime, st.st_size, old["id"]))
+                rep["unchanged"] += 1
+                continue
+            kind = SUPPORTED.get(ext, "미지원")
+            chunks, status, msg = [], "색인됨", ""
+            if ext in KNOWN_UNSUPPORTED:
+                status, msg = "미지원 형식", KNOWN_UNSUPPORTED[ext]
+                rep["unsupported"].append(rel)
+            else:
+                try:
+                    chunks = read_xlsx(p) if kind == "엑셀" else read_pptx(p)
+                except Exception as e:  # 손상·암호화 파일 등
+                    status, msg = "읽기 실패", f"{type(e).__name__}: {e}"[:300]
+                    rep["failed"].append(f"{rel}: {msg}")
+            dh = date_hint(rel, st.st_mtime)
+            if old:
+                fid = old["id"]
+                home.x("UPDATE ext_files SET kind=?, size=?, mtime=?, sha256=?, status=?, message=?, scanned_at=?, date_hint=?, n_chunks=? WHERE id=?",
+                       (kind, st.st_size, st.st_mtime, digest, status, msg, now_iso(), dh, len(chunks), fid))
+                home.x("DELETE FROM ext_chunks WHERE file_id=?", (fid,))
+                if status == "색인됨":
+                    rep["updated"].append(rel)
+            else:
+                cur = home.x("INSERT INTO ext_files(source_id,relpath,kind,size,mtime,sha256,status,message,scanned_at,date_hint,n_chunks)"
+                             " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                             (src["id"], rel, kind, st.st_size, st.st_mtime, digest, status, msg, now_iso(), dh, len(chunks)))
+                fid = cur.lastrowid
+                if status == "색인됨":
+                    rep["new"].append(rel)
+            home.conn.executemany("INSERT INTO ext_chunks VALUES(?,?,?,?,?)",
+                                  [(fid, i, c["loc"], c["text"], (Path(rel).name + " " + c["loc"] + " " + c["text"]).lower())
+                                   for i, c in enumerate(chunks)])
+            home.conn.commit()
+        for r in home.q("SELECT id, relpath FROM ext_files WHERE source_id=? AND status!='삭제됨'", (src["id"],)):
+            if r["relpath"] not in seen:
+                home.x("UPDATE ext_files SET status='삭제됨', message='원본 폴더에서 사라짐(색인 기록은 보존)', scanned_at=? WHERE id=?",
+                       (now_iso(), r["id"]))
+                rep["removed"].append(r["relpath"])
+        home.x("UPDATE sources SET last_scan_at=? WHERE id=?", (now_iso(), src["id"]))
+    rep["elapsed_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+    return rep
+
+
+def list_sources(home) -> list[dict]:
+    init(home)
+    out = []
+    for s in home.q("SELECT * FROM sources ORDER BY id"):
+        files = [dict(r) for r in home.q("SELECT * FROM ext_files WHERE source_id=? ORDER BY relpath", (s["id"],))]
+        out.append({**dict(s), "files": files})
+    return out
+
+
+def freshness(path: Path, size, mtime) -> str:
+    if not path.exists():
+        return "⚠파일 없음"
+    st = path.stat()
+    if st.st_size != size or st.st_mtime != mtime:
+        return "⚠색인 후 변경됨(재색인 필요)"
+    return ""
+
+
+def search_chunks(home, terms: list[str], exp: str | None = None, kinds=None, since=None, until=None,
+                  exact_tokens: bool = False) -> list[dict]:
+    """폴더 자료 검색. terms 모두 포함(AND). exact_tokens=True면 각 검색어가 독립 토큰으로 있어야 함(m2≠m20)."""
+    init(home)
+    if not terms:
+        return []
+    sql = ("SELECT c.loc, c.text, c.ord, f.relpath, f.kind, f.size, f.mtime, f.date_hint, s.path AS root, s.experiment_id "
+           "FROM ext_chunks c JOIN ext_files f ON f.id=c.file_id JOIN sources s ON s.id=f.source_id WHERE f.status='색인됨'")
+    args = []
+    for t in terms:
+        sql += " AND instr(c.text_lower, ?) > 0"
+        args.append(t.lower())
+    if exp:
+        sql += " AND s.experiment_id=?"; args.append(exp)
+    if since:
+        sql += " AND f.date_hint>=?"; args.append(since)
+    if until:
+        sql += " AND f.date_hint<=?"; args.append(until)
+    out = []
+    for r in home.q(sql + " ORDER BY f.date_hint DESC, f.relpath, c.ord", args):
+        if kinds and r["kind"] not in kinds:
+            continue
+        hay = (Path(r["relpath"]).name + " " + r["loc"] + " " + r["text"]).lower()
+        if exact_tokens and not all(re.search(rf"(?<![\w]){re.escape(t.lower())}(?![\w])", hay) for t in terms):
+            continue
+        full = Path(r["root"]) / r["relpath"]
+        out.append({"kind": r["kind"], "exp": r["experiment_id"] or "폴더", "where": f"{r['relpath']} · {r['loc']}",
+                    "date": r["date_hint"], "text": r["text"], "path": str(full), "file": r["relpath"], "loc": r["loc"],
+                    "role": ("폴더 자료 " + freshness(full, r["size"], r["mtime"])).strip()})
+    return out

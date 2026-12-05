@@ -8,7 +8,7 @@ import urllib.parse
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from . import brief as brief_mod, design as design_mod, experiments, impact, locate, schedule, search, versions
+from . import brief as brief_mod, design as design_mod, experiments, folder_index, impact, locate, schedule, search, versions
 from .rawstore import verify_raw
 
 CSS = """body{font-family:'Malgun Gothic',sans-serif;max-width:1100px;margin:1.5em auto;padding:0 1em;color:#222}
@@ -19,7 +19,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.3
 
 def page(title, body):
     return (f"<!DOCTYPE html><html lang='ko'><head><meta charset='utf-8'><title>{escape(title)}</title><style>{CSS}</style></head>"
-            f"<body><nav><a href='/'>개요</a><a href='/versions'>버전</a><a href='/brief?week=this'>이번 주 일정 정리</a>"
+            f"<body><nav><a href='/'>개요</a><a href='/versions'>버전</a><a href='/brief?week=this'>이번 주 일정 정리</a><a href='/sources'>폴더 색인</a>"
             f"<form action='/search' style='display:inline'><input name='q' placeholder='자료 찾기: m2, A1, 겔 강도…' size='30'> <button>찾기</button></form>"
             f"</nav><h1>{escape(title)}</h1>{body}</body></html>")
 
@@ -63,7 +63,10 @@ def search_page(home, q):
     res = search.search(home, q, limit=100)
     b = [f"<p>{res['count']}건 · {res['elapsed_ms']} ms</p><table><tr><th>종류</th><th>실험/버전</th><th>위치</th><th>내용</th></tr>"]
     for d in res["results"]:
-        link = f"<br><a href='/files/{escape(d['path'])}'>열기</a>" if d.get("path") else ""
+        if d["kind"] in ("엑셀", "PPT"):
+            link = f"<br><small><code>{escape(d['path'])}</code></small>"
+        else:
+            link = f"<br><a href='/files/{escape(d['path'].split('#')[0])}'>열기</a>" if d.get("path") else ""
         lab = f"[{escape(d['label'])}] " if d.get("label") else ""
         b.append(f"<tr><td>{d['kind']}</td><td>{escape(d['exp'])}/{escape(','.join(d['versions']))}<br><small>{escape(d.get('role', ''))}</small></td>"
                  f"<td>{escape(d['where'])}{link}</td><td>{lab}{escape(d['text'][:200])}</td></tr>")
@@ -84,6 +87,21 @@ def brief_page(home, q):
                 f"<h3>복사용 텍스트</h3><textarea rows='14' style='width:100%'>{escape(b['markdown'])}</textarea>{body}")
 
 
+def sources_page(home):
+    b = ["<p>원본 폴더의 파일은 읽기만 합니다. 바뀐 파일만 다시 읽습니다.</p>"
+         "<form method='post' action='/rescan'><button>모든 폴더 다시 색인</button></form>"
+         "<p>새 폴더 등록은 CLI: <code>python -m labtrace index &lt;폴더&gt; --link-exp &lt;실험&gt;</code></p>"]
+    for src in folder_index.list_sources(home):
+        b.append(f"<h2>{escape(src['path'])}</h2><p>실험 {escape(src['experiment_id'] or '—')} · 마지막 색인 {escape(src['last_scan_at'] or '')}</p>"
+                 "<table><tr><th>상태</th><th>종류</th><th>날짜</th><th>파일</th><th>조각</th><th>메모</th></tr>")
+        for f in src["files"]:
+            cls = "" if f["status"] == "색인됨" else "bad"
+            b.append(f"<tr><td class='{cls}'>{escape(f['status'])}</td><td>{escape(f['kind'])}</td><td>{escape(f['date_hint'] or '')}</td>"
+                     f"<td>{escape(f['relpath'])}</td><td>{f['n_chunks'] or 0}</td><td>{escape(f['message'] or '')}</td></tr>")
+        b.append("</table>")
+    return page("폴더 색인", "".join(b))
+
+
 def where_page(home, q):
     res = locate.locate(home, row=q.get("row") or None, batch=q.get("batch") or None)
     b = []
@@ -92,7 +110,12 @@ def where_page(home, q):
                  f"<p>슬라이드 {', '.join(map(str, h['slides'])) or '—'} · 보고서 {escape(' / '.join(h['sections']))}</p><ul>")
         b += [f"<li>[{escape(e['label'])}] <code>{e['id']}</code> {escape(e['text'])}</li>" for e in h["elements"]]
         b.append("</ul>")
-    return page("어디를 고쳐야 하나", "".join(b) or "<p>해당 자료가 쓰인 버전이 없습니다.</p>")
+    if res.get("external"):
+        b.append(f"<h2>폴더 자료 {len(res['external'])}곳</h2><p class='bad'>labtrace가 만든 파일이 아니므로 자동 갱신되지 않습니다. 직접 확인·수정하세요.</p><ul>")
+        b += [f"<li>[{escape(d['kind'])}] {escape(d['where'])} {escape(d['role'].removeprefix('폴더 자료'))}<br><small>{escape(d['text'][:160])}</small><br><code>{escape(d['path'])}</code></li>"
+              for d in res["external"]]
+        b.append("</ul>")
+    return page("어디를 고쳐야 하나", "".join(b) or "<p>해당 자료가 쓰인 곳이 없습니다.</p>")
 
 
 def version_list(home):
@@ -159,6 +182,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send(brief_page(self.home, q))
             if u.path == "/where":
                 return self._send(where_page(self.home, q))
+            if u.path == "/sources":
+                return self._send(sources_page(self.home))
             if u.path == "/versions":
                 return self._send(version_list(self.home))
             if u.path.startswith("/version/"):
@@ -184,6 +209,10 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/approve":
                 versions.approve(self.home, form["vid"], form.get("by", ""), confirm=form.get("confirm") == "1")
                 body = page("승인 완료", f"<p>{escape(form['vid'])} 발행됨. <a href='/versions'>버전 목록</a></p>")
+            elif self.path == "/rescan":
+                r = folder_index.scan(self.home)
+                body = page("다시 색인", f"<p>새 {len(r['new'])} · 갱신 {len(r['updated'])} · 변경 없음 {r['unchanged']} · 사라짐 {len(r['removed'])} · "
+                                     f"실패 {len(r['failed'])} ({r['elapsed_ms']} ms). <a href='/sources'>돌아가기</a></p>")
             elif self.path == "/notify":
                 schedule.run_notifications(self.home)
                 body = page("알림 갱신", "<p>갱신됨(중복 생성 없음). <a href='/'>돌아가기</a></p>")

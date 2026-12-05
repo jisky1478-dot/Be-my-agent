@@ -63,7 +63,11 @@ def locate(home, exp: str | None = None, row: str | None = None, batch: str | No
                      "slides": sorted({e["slide"] for e in els if e["slide"]}),
                      "sections": sorted({e["section"] for e in els}),
                      "files": _paths(home, v)})
-    return {"query": {"exp": exp, "row": row, "batch": batch, "formulation": formulation}, "hits": hits}
+    from .folder_index import search_chunks
+    token = row or batch or formulation
+    external = search_chunks(home, [token], exact_tokens=True)
+    return {"query": {"exp": exp, "row": row, "batch": batch, "formulation": formulation}, "hits": hits,
+            "external": external}
 
 
 def to_text(res: dict) -> str:
@@ -79,4 +83,10 @@ def to_text(res: dict) -> str:
         for e in h["elements"]:
             L.append(f"   - [{e['label']}] {e['id']}: {e['text'][:70]}{'…' if len(e['text']) > 70 else ''}")
         L.append(f"  파일: {h['files']['report']}" + ("" if h["files"]["exists"] else " (아직 생성 안 됨)"))
+    ext = res.get("external") or []
+    if ext:
+        L.append(f"\n■ 폴더 자료 {len(ext)}곳 — labtrace가 만든 파일이 아니므로 자동 갱신되지 않습니다. 직접 확인·수정하세요.")
+        for d in ext:
+            flag = f" {d['role'].removeprefix('폴더 자료').strip()}" if d["role"] != "폴더 자료" else ""
+            L.append(f"   - [{d['kind']}] {d['where']}{flag}\n       {d['text'][:90]}")
     return "\n".join(L)

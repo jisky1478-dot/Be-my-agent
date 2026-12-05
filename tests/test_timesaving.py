@@ -167,7 +167,7 @@ def test_web_routes(lab):
     base = f"http://127.0.0.1:{srv.server_port}"
     try:
         for path in ["/", "/exp/cookie", "/versions", "/version/v2", "/impact?base=v1&new=v2",
-                     "/search?q=" + urllib.parse.quote("m2"), "/brief?exp=cookie", "/brief?week=this", "/where?row=m2"]:
+                     "/search?q=" + urllib.parse.quote("m2"), "/brief?exp=cookie", "/brief?week=this", "/where?row=m2", "/sources"]:
             with urllib.request.urlopen(base + path) as r:
                 assert r.status == 200, path
                 body = r.read().decode("utf-8")

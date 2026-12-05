@@ -15,7 +15,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from . import brief as brief_mod, design as design_mod, experiments, impact, locate, schedule, search, versions
+from . import brief as brief_mod, design as design_mod, experiments, folder_index, impact, locate, schedule, search, versions
 from .db import Home
 from .rawstore import import_raw, verify_raw
 from .util import today
@@ -57,9 +57,20 @@ def cmd_demo(home: Home, args):
     versions.create(home, "gel", "g1", raw2, "연구자1")
     versions.approve(home, "g1", by="연구자1(데모 시나리오 승인)", confirm=True)
     schedule.run_notifications(home, today())
-    print(f"데모 준비 완료: {home.path}\n")
+    import shutil
+    lab_folder = home.path.parent / (home.path.name + "_연구실폴더")  # 원본 fixture 대신 복사본을 색인
+    if not lab_folder.exists():
+        shutil.copytree(fx / "folder_sample", lab_folder)
+    folder_index.add_source(home, lab_folder / "2026-11_쿠키", "cookie")
+    folder_index.add_source(home, lab_folder / "2026-11_겔", "gel")
+    folder_index.add_source(home, lab_folder / "랩미팅")  # 여러 실험 공통: 실험 연결 없음
+    rep = folder_index.scan(home)
+    print(f"데모 준비 완료: {home.path}")
+    print(f"폴더 색인: {lab_folder} → 새 파일 {len(rep['new'])} · 미지원 {len(rep['unsupported'])} · 읽기 실패 {len(rep['failed'])}\n")
     print("① 다시 찾기 — find \"A1\"\n")
     print(search.to_text(search.search(home, "A1", limit=8)))
+    print("\n①-b 폴더 자료 찾기 — find 재확인 --kind PPT\n")
+    print(search.to_text(search.search(home, "재확인", kinds=["PPT", "엑셀"])))
     print("\n② 고치기 전에 어디를 고쳐야 하나 — where --row m2\n")
     print(locate.to_text(locate.locate(home, row="m2")))
     print("\n③ 즉시 정리 — brief cookie\n")
@@ -91,6 +102,10 @@ def main(argv=None):
     s.add_argument("--week", choices=["this", "next", "last"], help="일정 정리: 이번/다음/지난 주")
     s.add_argument("--from", dest="start"); s.add_argument("--to", dest="end"); s.add_argument("--today")
     s.add_argument("--no-save", action="store_true")
+    s = sp.add_parser("index", help="기존 폴더(엑셀 원자료·랩미팅 PPT) 읽기 전용 색인")
+    s.add_argument("folder", nargs="?", help="색인할 폴더 (생략하면 등록된 폴더 모두 다시 색인)")
+    s.add_argument("--link-exp", help="이 폴더를 연결할 실험 ID(선택)")
+    sp.add_parser("sources", help="색인한 폴더·파일 상태")
     # 기록·버전
     s = sp.add_parser("exp", help="실험 목록/추가"); s.add_argument("id", nargs="?"); s.add_argument("--title")
     s = sp.add_parser("design", help="설계 카드 등록/점검"); s.add_argument("json", nargs="?"); s.add_argument("--by", default="연구자")
@@ -150,6 +165,22 @@ def main(argv=None):
                 f = brief_mod.save(home, b)
                 print(f"\n저장: {f['md']}")
             print(f"(정리 소요 {b['elapsed_ms']} ms)")
+        elif a.cmd == "index":
+            sid = folder_index.add_source(home, a.folder, a.link_exp) if a.folder else None
+            r = folder_index.scan(home, sid)
+            print(f"색인 완료 ({r['elapsed_ms']} ms): 새 파일 {len(r['new'])} · 갱신 {len(r['updated'])} · 변경 없음 {r['unchanged']} · "
+                  f"사라짐 {len(r['removed'])} · 읽기 실패 {len(r['failed'])} · 미지원 {len(r['unsupported'])} · 건너뜀 {r['skipped']}")
+            for k, label in (("new", "새로 색인"), ("updated", "다시 색인"), ("removed", "사라짐(기록 보존)"),
+                             ("failed", "읽기 실패"), ("unsupported", "미지원 형식")):
+                for x in r[k]:
+                    print(f"  {label}: {x}")
+            print("원본 폴더의 파일은 읽기만 했습니다.")
+        elif a.cmd == "sources":
+            for src in folder_index.list_sources(home):
+                print(f"[{src['id']}] {src['path']}  실험 {src['experiment_id'] or '—'} · 마지막 색인 {src['last_scan_at']}")
+                for f in src["files"]:
+                    print(f"   {f['status']:6} {f['kind']:3} {f['date_hint']} {f['relpath']}  조각 {f['n_chunks'] or 0}"
+                          + (f"  ({f['message']})" if f["message"] else ""))
         elif a.cmd == "exp":
             if a.id:
                 experiments.ensure(home, a.id, a.title)

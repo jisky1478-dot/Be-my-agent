@@ -40,6 +40,8 @@ class Home:
         self.conn = sqlite3.connect(self.path / "labtrace.db", check_same_thread=False)  # 웹 UI는 단일 스레드 서버
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        from .folder_index import SCHEMA as FOLDER_SCHEMA
+        self.conn.executescript(FOLDER_SCHEMA)
         self.conn.commit()
 
     def q(self, sql, args=()):
