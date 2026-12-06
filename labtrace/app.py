@@ -776,7 +776,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
           </div>
           <div class="wf-foot">
             <span style="font-size:12px;color:var(--muted)" id="home-file-hint">원본 읽기 전용 보존</span>
-            <button type="button" class="btn sm" onclick="openUploadPop(event)">＋ 파일·폴더 추가</button>
+            <button type="button" class="btn sm" data-open-upload="1" onclick="openUploadPop(event)">＋ 파일·폴더 추가</button>
           </div>
         </div>
       </div>
@@ -971,15 +971,15 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
   <label style="font-size:12px;color:var(--muted);font-weight:600">연결할 실험 프로젝트 (선택)</label>
   <select id="sel-exp"></select>
   <div class="row">
-    <button type="button" class="btn pri" id="b-files">파일 선택</button>
-    <button type="button" class="btn" id="b-dir">폴더째 선택</button>
+    <label for="in-files" class="btn pri" id="b-files" role="button" tabindex="0">파일 선택</label>
+    <label for="in-dir" class="btn" id="b-dir" role="button" tabindex="0">폴더째 선택</label>
   </div>
   <div class="hint">탐색기에서 파일이나 폴더를 <b>이 화면 아무 곳에나 끌어다 놓아도</b> 바로 추가됩니다. 추가 즉시 본문·표·발표자 노트·쪽 번호가 색인되어 에이전트가 활용합니다.</div>
 </div>
 
 <div id="toast"></div>
-<input type="file" id="in-files" multiple accept=".xlsx,.xlsm,.pptx,.pdf" hidden>
-<input type="file" id="in-dir" webkitdirectory multiple hidden>
+<input type="file" id="in-files" multiple accept=".xlsx,.xlsm,.pptx,.pdf" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0">
+<input type="file" id="in-dir" webkitdirectory multiple style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0">
 
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)], H={'X-Labtrace':'1'};
@@ -1343,7 +1343,7 @@ $('#askf').onsubmit=e=>{e.preventDefault();runLibrarySearch($('#q').value)};
 $('#b-recent').onclick=recent;
 
 /* ---------------- 업로드(끌어다 놓기 · 자료 추가 팝오버) ---------------- */
-function openUploadPop(e){if(e)e.stopPropagation();$('#pop').classList.toggle('on')}
+function openUploadPop(e){if(e){e.preventDefault();e.stopPropagation();}$('#pop').classList.toggle('on')}
 function closeToast(){const t=$('#toast');clearTimeout(t._h);t.classList.remove('on')}
 function toast(lines,keep){const t=$('#toast');
   t.innerHTML=`<button class="x" id="toast-x" title="닫기 (Esc)" aria-label="알림 닫기">✕</button>`+
@@ -1355,7 +1355,8 @@ async function walk(entry,path,out){if(entry.isFile){await new Promise(r=>entry.
     for(const e of batch)await walk(e,path+entry.name+'/',out)}while(batch.length)}}
 async function upload(pairs){const exp=$('#sel-exp').value;if(!pairs.length)return;const log=[];let ok=0;
   for(let i=0;i<pairs.length;i++){const [f,rel]=pairs[i];toast([['추가 중',`${i+1}/${pairs.length} ${rel}`,'sk'],...log.slice(-12)],true);
-    try{const r=await api('/api/upload',{method:'POST',body:f,headers:{...H,'X-Filename':encodeURIComponent(rel),'X-Mtime':String(Math.floor(f.lastModified/1000)),'X-Exp':exp}});
+    try{const buf=await f.arrayBuffer();
+      const r=await api('/api/upload',{method:'POST',body:buf,headers:{...H,'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(rel),'X-Mtime':String(Math.floor((f.lastModified||Date.now())/1000)),'X-Exp':exp}});
       const good=['추가됨','이름 바꿔 추가됨','이미 있음'].includes(r.status);if(good)ok++;
       log.push([r.status,r.file+(r.message?' — '+r.message:''),good?'ok':r.status==='건너뜀'?'sk':'no'])}
     catch(e){log.push(['실패',rel+' — '+(e.message||e),'no'])}}
@@ -1372,8 +1373,7 @@ addEventListener('drop',async e=>{e.preventDefault();dragN=0;$('#drop').classLis
   if(its.length){for(const en of its)await walk(en,'',out)}else{[...e.dataTransfer.files].forEach(f=>out.push([f,f.name]))}
   upload(out)});
 $('#b-add').onclick=openUploadPop;
-document.addEventListener('click',e=>{if(!$('#pop').contains(e.target)&&e.target!==$('#b-add'))$('#pop').classList.remove('on')});
-$('#b-files').onclick=()=>$('#in-files').click();$('#b-dir').onclick=()=>$('#in-dir').click();
+document.addEventListener('click',e=>{if(!$('#pop').contains(e.target)&&!e.target.closest('#b-add,[data-open-upload]'))$('#pop').classList.remove('on')});
 $('#in-files').onchange=e=>{upload([...e.target.files].map(f=>[f,f.name]));e.target.value='';$('#pop').classList.remove('on')};
 $('#in-dir').onchange=e=>{upload([...e.target.files].map(f=>[f,f.webkitRelativePath||f.name]));e.target.value='';$('#pop').classList.remove('on')};
 

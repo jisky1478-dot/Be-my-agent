@@ -267,7 +267,9 @@ def read_pdf(path: Path) -> list[dict]:
     if r.is_encrypted:
         try:
             ok = r.decrypt("")
-        except Exception:
+        except Exception as e:
+            if "cryptography" in str(e).lower():
+                raise ValueError("AES 암호화 PDF입니다 — 암호를 풀어 저장하거나 'pip install cryptography'를 설치해 주세요.") from e
             ok = 0
         if not ok:
             raise ValueError("암호가 걸린 PDF입니다 — 암호를 풀어 저장한 뒤 넣어 주세요.")
