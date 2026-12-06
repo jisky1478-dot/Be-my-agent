@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "labtrace"
-version = "0.8.2"
+version = "0.9.0"
 description = "연구 자료 에이전트 & MCP 서버: 다시 찾기 · 고칠 곳 찾기 · 즉시 정리"
 requires-python = ">=3.10"
 dependencies = ["python-pptx>=0.6.21", "pypdf>=4.0"]

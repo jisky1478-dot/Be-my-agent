@@ -272,6 +272,8 @@ def main(argv=None):
         elif a.cmd == "preload-demo":
             from .demo_data import ensure_demo
             r = ensure_demo(home, pin_demo_clock=not a.live_clock)
+            from .render import prerender_library   # PPT '원본 모양' 미리 변환(엔진이 없으면 건너뜀) → 첫 미리 보기 대기 없음
+            r["slide_render"] = prerender_library(home, wait=True)
             _p(r)
         elif a.cmd == "mcp-serve":
             if a.preload_demo or os.environ.get("LABTRACE_PRELOAD_DEMO") == "1":

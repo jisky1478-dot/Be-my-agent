@@ -10,6 +10,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LABTRACE_NOW=2026-12-07T10:00:00 \
     LABTRACE_NO_LOG=1
 
+# PPTX '원본 모양' 미리 보기용 오피스 엔진(LibreOffice Impress) + PDF→이미지(poppler) + 한글 글꼴(나눔).
+# 이미지가 수백 MB 커진다. 빌더의 용량·빌드 시간 제한에 걸리면 --build-arg WITH_OFFICE=0 으로 빼면 된다
+# (그때는 PPT가 '단순 재현'으로 보이고, 화면에 그 사실이 표시된다).
+ARG WITH_OFFICE=1
+RUN if [ "$WITH_OFFICE" = "1" ]; then \
+      apt-get update && \
+      apt-get install -y --no-install-recommends libreoffice-impress poppler-utils fonts-nanum && \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
 COPY pyproject.toml README.md ./
 COPY labtrace ./labtrace
 COPY fixtures ./fixtures
@@ -21,7 +31,7 @@ RUN pip install --no-cache-dir . && \
 
 USER appuser
 
-# 빌드 시점에 합성 데모 워크스페이스(쿠키·겔 실험, 엑셀·PPT·PDF 색인)를 미리 구축해 콜드스타트를 즉시 완료한다.
+# 빌드 시점에 합성 데모 워크스페이스(쿠키·겔 실험, 엑셀·PPT·PDF 색인)와 PPT 원본 모양 변환본을 미리 만들어 콜드스타트를 즉시 완료한다.
 RUN python -m labtrace --home /app/demo_home preload-demo && \
     python -m labtrace --home /app/demo_home verify
 

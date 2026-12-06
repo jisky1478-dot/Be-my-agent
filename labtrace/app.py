@@ -1,7 +1,7 @@
 """웹 애플리케이션 백엔드 어댑터 및 통합 에이전트 UI (v0.8).
 
 구성:
-- 상단 내비게이션: [labtrace 로고(홈)] · [홈] [에이전트 대화] [구간 내용 정리] [영향·시뮬레이션] [자료함] · [＋ 자료 추가]
+- 상단 내비게이션: [labtrace 로고(홈)] · [홈] [에이전트 대화] [캘린더·구간 정리] [자료함] · [＋ 자료 추가]
 - 워크스페이스: 좌측 에이전트 작업/대화 영역 + 우측 실시간 근거 파일 뷰어(엑셀 행·PPT 슬라이드·PDF 쪽·보고서 문장 강조)
 """
 from __future__ import annotations
@@ -319,6 +319,82 @@ def whatif_sim(home, q: dict) -> dict:
     }
 
 
+def _ok_exp_filter(exp):
+    return (lambda e: True) if not exp else (lambda e: e == exp)
+
+
+def calendar_month(home, q: dict) -> dict:
+    """캘린더 한 달치: 날짜별 문서 수(유형별)·날짜 기준(파일명/수정일)·일정(마감·회의). /api/calendar"""
+    import calendar as _cal
+    from . import folder_index
+    folder_index.init(home)
+    exp = (q.get("exp") or "").strip() or None
+    ok = _ok_exp_filter(exp)
+    files = [r for r in home.q(
+        "SELECT f.id, f.relpath, f.kind, f.status, f.date_hint, s.experiment_id FROM ext_files f JOIN sources s ON s.id=f.source_id "
+        "WHERE f.status!='삭제됨' AND f.date_hint!=''") if ok(r["experiment_id"])]
+    months = sorted({r["date_hint"][:7] for r in files})
+    ym = (q.get("ym") or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}", ym):
+        ym = months[-1] if months else brief_mod.today().isoformat()[:7]
+    y, m = int(ym[:4]), int(ym[5:])
+    days: dict[str, dict] = {}
+
+    def day(d):
+        return days.setdefault(d, {"n": 0, "kinds": {}, "mtime": 0, "bad": 0, "events": []})
+    for r in files:
+        if not r["date_hint"].startswith(ym):
+            continue
+        d = day(r["date_hint"])
+        if r["status"] != "색인됨":
+            d["bad"] += 1
+            continue
+        d["n"] += 1
+        d["kinds"][r["kind"]] = d["kinds"].get(r["kind"], 0) + 1
+        if folder_index.date_basis(r["relpath"]) == "수정일":
+            d["mtime"] += 1
+    T = _titles(home)
+    for e in experiments.list_experiments(home):
+        if not ok(e["id"]):
+            continue
+        from .schedule import list_tasks
+        for t in list_tasks(home, e["id"]):
+            if t["kind"] == "meeting" and (t["planned_start"] or "").startswith(ym):
+                day(t["planned_start"])["events"].append(f"회의: {t['name']}")
+            elif (t["planned_end"] or "").startswith(ym):
+                day(t["planned_end"])["events"].append(f"마감: {t['name']} ({T.get(e['id'], e['id'])})")
+    return {"ym": ym, "year": y, "month": m, "first_weekday": _cal.monthrange(y, m)[0], "n_days": _cal.monthrange(y, m)[1],
+            "days": days, "months": months, "today": brief_mod.today().isoformat()}
+
+
+def day_files(home, q: dict) -> dict:
+    """선택한 날짜(또는 기간)의 파일 목록. 읽지 못한 파일도 숨기지 않고 함께 보여 준다. /api/day"""
+    from . import folder_index
+    folder_index.init(home)
+    st = (q.get("from") or q.get("date") or "").strip()
+    en = (q.get("to") or st).strip()
+    if not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", st) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", en)):
+        raise ValueError("날짜 형식은 YYYY-MM-DD 입니다.")
+    if st > en:
+        st, en = en, st
+    ok = _ok_exp_filter((q.get("exp") or "").strip() or None)
+    T = _titles(home)
+    items = []
+    for r in home.q("SELECT f.*, s.experiment_id FROM ext_files f JOIN sources s ON s.id=f.source_id "
+                    "WHERE f.status!='삭제됨' AND f.date_hint>=? AND f.date_hint<=? ORDER BY f.date_hint, f.relpath", (st, en)):
+        if not ok(r["experiment_id"]):
+            continue
+        badge = {"엑셀": "XLSX", "PPT": "PPTX", "PDF": "PDF"}.get(r["kind"], r["kind"])
+        basis = folder_index.date_basis(r["relpath"])
+        good = r["status"] == "색인됨"
+        items.append({"badge": badge, "group": GROUP.get(badge, "기타"), "title": Path(r["relpath"]).name,
+                      "date": r["date_hint"], "loc": (f"{r['n_chunks'] or 0}개 조각 색인" if good else r["status"]) + f" · 날짜 기준: {basis}",
+                      "text": r["relpath"] if good else (r["message"] or r["status"]), "exp": T.get(r["experiment_id"], r["experiment_id"] or ""),
+                      "role": "" if good else "⚠ 내용 읽지 못함", "label": "", "confidence": "",
+                      "pv": _pv(t="file", id=r["id"]) if good else ""})
+    return {"from": st, "to": en, "items": items}
+
+
 def recent_items(home, limit=30) -> list[dict]:
     T = _titles(home)
     out = []
@@ -391,8 +467,8 @@ def open_path(path: str, reveal: bool = False):
 
 APP_HTML = r"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="labtrace — 연구·품질 문서 추적, 구간 내용 종합 정리, 정정 영향 시뮬레이션 AI 에이전트">
-<title>labtrace — 연구·문서 추적 에이전트</title>
+<meta name="description" content="labtrace — 엑셀·PPT·PDF 문서를 찾고, 캘린더로 날짜별로 보고, 기간 내용을 정리하는 문서 에이전트">
+<title>labtrace — 내 문서 찾기·정리 에이전트</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d655d'/%3E%3Ccircle cx='14' cy='14' r='6.5' fill='none' stroke='white' stroke-width='2.8'/%3E%3Cpath d='M19 19l5.5 5.5' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -576,6 +652,40 @@ button{cursor:pointer;transition:background .15s,border-color .15s,color .15s,bo
 }
 .inp:focus{border-color:var(--acc)}
 .scroll-out{flex:1;overflow:auto;padding:18px;background:var(--surface)}
+/* 캘린더 */
+#cal-scroll{padding:14px 16px;display:flex;flex-direction:column;gap:12px;background:var(--subtle)}
+.cal-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:var(--shadow-sm)}
+.cal-top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.cal-title{border:0;background:none;font-size:16px;font-weight:750;color:var(--ink);padding:4px 8px;border-radius:8px;cursor:pointer}
+.cal-title:hover{background:var(--acc-soft);color:var(--acc-hover)}
+.cal-exp{margin-left:auto;max-width:210px;padding:5px 8px;font-size:12px}
+.cal-months{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:11.5px;color:var(--muted);margin-bottom:8px}
+.mchip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 9px;font-size:11.5px;cursor:pointer}
+.mchip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.cal-wd{text-align:center;font-size:11.5px;font-weight:700;color:var(--muted);padding:3px 0}.cal-wd.we{color:#b45309}
+.cal-cell{min-height:62px;border:1px solid var(--line);border-radius:8px;background:#fff;padding:4px 5px;text-align:left;display:flex;flex-direction:column;gap:3px;cursor:pointer;font:inherit;color:inherit}
+.cal-cell.blank{border:0;background:none;cursor:default}
+.cal-cell:hover{border-color:var(--acc-border)}
+.cal-cell.has{background:#f8fffd}
+.cal-cell .dn{font-size:12px;font-weight:650;color:var(--ink2);display:flex;align-items:center;gap:3px}
+.cal-cell.we .dn{color:#b45309}
+.cal-cell.today .dn::after{content:'오늘';font-size:9.5px;background:var(--acc);color:#fff;border-radius:4px;padding:0 4px;margin-left:auto}
+.cal-cell .mt{font-style:normal;font-size:10px;color:#a16207}.cal-cell .ev-mark,.cal-legend .ev-mark{font-style:normal;color:#7c3aed;font-size:9px}
+.cal-cell .kcs{display:flex;flex-wrap:wrap;gap:2px}
+.kc{font-size:10px;line-height:15px;border-radius:4px;padding:0 4px;font-weight:650;white-space:nowrap}
+.k-PPT{background:#ffedd5;color:#9a3412}.k-PDF{background:#fee2e2;color:#991b1b}.k-엑셀{background:#dcfce7;color:#166534}.k-bad{background:#e2e8f0;color:#475569}
+.cal-cell.sel{background:var(--acc-soft);border-color:var(--acc-border)}
+.cal-cell.edge{outline:2px solid var(--acc);outline-offset:-1px}
+.cal-cell.armed{box-shadow:0 0 0 3px rgba(13,101,93,.18)}
+.cal-legend{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--muted);margin-top:8px;align-items:center}
+.cal-legend .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.cal-mt{margin-left:auto}
+.cal-sel{border:1px solid var(--line);border-radius:12px}
+.cal-sel .field-row{grid-template-columns:1fr 1fr 1.2fr}
+.cal-hint{font-size:12px;color:var(--muted);margin-bottom:4px}
+#period-out{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.agent-body li.sub{color:var(--ink2)}
 .seg-switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--subtle2);padding:3px;border-radius:9px}
 .seg-btn{border:0;background:transparent;padding:7px 10px;border-radius:7px;font-size:12.5px;font-weight:650;color:var(--ink2)}
 .seg-btn.on{background:var(--surface);color:var(--acc);box-shadow:var(--shadow-sm)}
@@ -636,14 +746,16 @@ mark{background:var(--hl);color:inherit;border-radius:2px;padding:0 2px}
 .sheet-tab{border:0;background:transparent;padding:4px 12px;font-size:12.5px;border-radius:5px;color:var(--ink2)}
 .sheet-tab.on{background:#fff;color:#166534;font-weight:700;box-shadow:var(--shadow-sm)}
 .deck{max-width:min(1000px,calc((100vh - 260px) * 1.78));margin:0 auto}
-.slide-wrap{margin:0 0 22px}.slide-wrap figcaption{font-size:12px;color:var(--muted);margin:0 0 5px}
+.slide-wrap{margin:0 0 22px;scroll-margin-top:52px}.slide-wrap figcaption{font-size:12px;color:var(--muted);margin:0 0 5px}
 .slide-wrap.target figcaption{color:#9a3412;font-weight:700}
 .slide{position:relative;width:100%;background:#fff;container-type:inline-size;box-shadow:var(--shadow-md);border-radius:6px;overflow:hidden}
 .slide-wrap.target .slide{outline:3px solid #fb923c;outline-offset:3px}
-.sh{position:absolute;overflow:hidden}.sh img,img.sh{object-fit:contain}
+.sh{position:absolute}.sh.pic{overflow:hidden}.sh img,img.sh{object-fit:contain}
+.slide.rendered{background:#fff}.slide.rendered img{width:100%;height:100%;display:block;object-fit:contain}
+.deck-tabs{display:flex;gap:5px;margin:-18px auto 10px;padding:12px 0 6px;position:sticky;top:-18px;z-index:5;background:#eef1f5;max-width:min(1000px,calc((100vh - 260px) * 1.78))}.deck-tab{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;color:var(--ink2)}.deck-tab.on{background:var(--acc);color:#fff;border-color:var(--acc)}
 .tx{line-height:1.2;padding:.4cqw .8cqw;font-family:"Malgun Gothic",Calibri,sans-serif;color:#222}.tx p{margin:0 0 .25em}
-.tbl table{width:100%;height:100%;border-collapse:collapse}.tbl td,.tbl th{border:1px solid #94a3b8;padding:.2em .4em;text-align:left}
-.tbl th{background:#e2e8f0}
+.tbl table{width:100%;height:100%;border-collapse:collapse;table-layout:fixed}.tbl td,.tbl th{border:1px solid #fff;padding:.15em .4em;text-align:left;vertical-align:middle;overflow-wrap:anywhere;font-weight:400}
+.tbl th{font-weight:700}
 .pv-chart{width:100%;height:100%}.pv-img-x,.pv-chart-x{display:flex;align-items:center;justify-content:center;background:#f1f5f9;color:#64748b;font-size:11px;border:1px dashed #cbd5e1}
 .notes{background:#fff;border:1px solid var(--line);border-top:0;padding:9px 13px;font-size:12.5px;color:var(--ink2);border-radius:0 0 6px 6px}
 .pv-tabs{display:flex;gap:5px;margin-bottom:10px}.pv-tab{border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 12px;font-size:12.5px;font-weight:600}
@@ -686,6 +798,8 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
 #toast .x{position:sticky;float:right;top:0;margin:-4px -6px 0 8px;width:26px;height:26px;border:0;border-radius:7px;background:rgba(255,255,255,.12);color:#f1f5f9;font-size:13px;line-height:26px;padding:0}
 #toast .x:hover{background:rgba(255,255,255,.25)}
 #toast .ln{display:flex;gap:8px;padding:2px 0}#toast .st{min-width:78px;font-weight:700}
+#toast .up-head{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding-right:30px}#toast .up-head span{color:#94a3b8;font-size:12px}
+#toast .bar{height:8px;background:rgba(255,255,255,.14);border-radius:999px;overflow:hidden;margin:8px 0 6px}#toast .bar i{display:block;height:100%;background:#34d399;transition:width .25s}
 #toast .ok{color:#6ee7b7}#toast .no{color:#fca5a5}#toast .sk{color:#94a3b8}
 .kbd{font-size:11px;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;padding:0 5px;background:var(--subtle);color:var(--ink2)}
 
@@ -699,14 +813,13 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
 <header class="topbar">
   <button type="button" class="brand-btn" id="btn-home" title="처음 화면(홈)으로 이동">
     <svg width="28" height="28" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0d655d"/><circle cx="14" cy="14" r="6.5" fill="none" stroke="#fff" stroke-width="2.8"/><path d="M19 19l5.5 5.5" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg>
-    <div><h1>labtrace</h1><span>연구·문서 추적 에이전트</span></div>
+    <div><h1>labtrace</h1><span>내 문서 찾기·정리 에이전트</span></div>
   </button>
 
   <nav class="nav-tabs" aria-label="주요 기능 전환">
     <button type="button" class="nav-tab on" data-view="home" id="tab-home">홈</button>
     <button type="button" class="nav-tab" data-view="agent" id="tab-agent">에이전트 대화</button>
-    <button type="button" class="nav-tab" data-view="period" id="tab-period">구간 내용 정리</button>
-    <button type="button" class="nav-tab" data-view="impact" id="tab-impact">영향 · 시뮬레이션</button>
+    <button type="button" class="nav-tab" data-view="calendar" id="tab-calendar">캘린더 · 구간 정리</button>
     <button type="button" class="nav-tab" data-view="library" id="tab-library">자료함 <span class="nav-count" id="nav-file-cnt">0</span></button>
   </nav>
 
@@ -727,13 +840,13 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
         <div class="hero-top">
           <div>
             <h2>무엇을 분석하거나 정리할까요?</h2>
-            <p>엑셀 원자료·발표 PPT·실험노트 PDF에서 근거 위치를 찾고, 날짜 구간별 내용 요약과 데이터 수정 영향 시뮬레이션까지 수행합니다.</p>
+            <p>흩어진 엑셀·PPT·PDF에서 원하는 내용이 <b>어느 파일 몇 번째 행·슬라이드·쪽</b>에 있는지 찾고, 캘린더로 날짜별 문서를 보며 기간 내용을 정리합니다.</p>
           </div>
         </div>
         <form class="hero-form" id="hero-form" autocomplete="off">
           <div class="hero-input-wrap">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.2-4.2"/></svg>
-            <input class="hero-input" id="hero-q" placeholder="에이전트에게 요청하세요 — 예) 11월 자료 내용 정리해줘 · 프로브 교체 기록 찾아줘 · m2 오류 어디 고쳐야 해?">
+            <input class="hero-input" id="hero-q" placeholder="에이전트에게 요청하세요 — 예) 11월 자료 내용 정리해줘 · 프로브 교체 기록 찾아줘">
           </div>
           <button type="submit" class="btn pri" style="padding:0 22px;font-size:14.5px">에이전트 실행</button>
         </form>
@@ -741,38 +854,38 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
           <span>예시 요청:</span>
           <button type="button" class="ex-pill" data-ask="2026-11-16 ~ 2026-12-01 자료 내용 종합 정리해줘">기간별 문서·수치 종합 정리</button>
           <button type="button" class="ex-pill" data-ask="프로브 교체 기록 어디 있었지?">PDF·엑셀 통합 근거 검색</button>
-          <button type="button" class="ex-pill" data-ask="m2 잘못됐는데 어디 고쳐야 해?">데이터 오류 수정 위치 추적</button>
-          <button type="button" class="ex-pill" data-ask="m2 배치를 A1로 바꾸면 뭐가 바뀌어?">저장 없는 정정 시뮬레이션</button>
+          <button type="button" class="ex-pill" data-ask="랩미팅 PPT에서 재확인 찾아줘">PPT 슬라이드·발표자 노트 검색</button>
+          <button type="button" class="ex-pill" data-ask="이번 주 일정 정리해줘">이번 주 일정 정리</button>
         </div>
       </div>
 
       <div class="workflow-grid">
         <div class="wf-card">
           <div>
-            <h3>📅 구간별 내용 종합 정리</h3>
-            <p>시작일~종료일 구간 동안 작성된 PDF 실험노트, 발표 PPT, 엑셀 원자료 본문과 특이사항(지연·정정)을 한 번에 요약합니다.</p>
+            <h3>📅 캘린더로 날짜별 문서 보기</h3>
+            <p>파일 이름의 날짜(없으면 수정일)로 문서를 달력에 놓습니다. 날짜를 누르면 그날 파일이, 기간을 고르면 그 기간의 내용 정리가 나옵니다.</p>
           </div>
           <div class="wf-foot">
             <span style="font-size:12px;color:var(--muted)" id="home-range-hint">날짜 구간 선택</span>
-            <button type="button" class="btn sm pri" onclick="switchView('period')">구간 정리 열기 →</button>
+            <button type="button" class="btn sm pri" onclick="switchView('calendar')">캘린더 열기 →</button>
           </div>
         </div>
 
         <div class="wf-card">
           <div>
-            <h3>🧭 오류 영향 · 정정 시뮬레이션</h3>
-            <p>특정 측정값·배치가 쓰인 보고서 문장·슬라이드·외부 파일을 추적하고, 값을 고쳤을 때 바뀌는 수치를 저장 없이 미리 계산합니다.</p>
+            <h3>🔎 근거 위치까지 찾기</h3>
+            <p>단어 하나로 모든 문서를 한 번에 찾고, 엑셀은 해당 행, PPT는 원본 모양 슬라이드, PDF는 해당 쪽을 오른쪽에 바로 엽니다.</p>
           </div>
           <div class="wf-foot">
-            <span style="font-size:12px;color:var(--muted)">원본 변경 없음(What-if)</span>
-            <button type="button" class="btn sm" onclick="switchView('impact')">시뮬레이터 열기 →</button>
+            <span style="font-size:12px;color:var(--muted)">원본은 읽기만 합니다</span>
+            <button type="button" class="btn sm" onclick="switchView('library')">자료함 검색 →</button>
           </div>
         </div>
 
         <div class="wf-card">
           <div>
-            <h3>📂 내 연구·업무 자료 추가</h3>
-            <p>엑셀(.xlsx), 파워포인트(.pptx), PDF 파일이나 폴더를 이 창 아무 곳에나 끌어다 놓으면 행·슬라이드·쪽 단위로 즉시 색인됩니다.</p>
+            <h3>📂 내 자료 추가</h3>
+            <p>엑셀(.xlsx)·파워포인트(.pptx)·PDF 파일이나 폴더를 이 창에 끌어다 놓으면 원본 그대로 복사해 행·슬라이드·쪽 단위로 색인합니다. 진행률(%)이 표시됩니다.</p>
           </div>
           <div class="wf-foot">
             <span style="font-size:12px;color:var(--muted)" id="home-file-hint">원본 읽기 전용 보존</span>
@@ -792,7 +905,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
 
         <div class="panel-card">
           <div class="panel-head">
-            <h3>등록된 분석 프로젝트</h3>
+            <h3>프로젝트</h3>
             <span style="font-size:12px;color:var(--muted)" id="home-exp-cnt"></span>
           </div>
           <ul class="mini-list" id="home-exp-list"></ul>
@@ -801,7 +914,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
     </div>
   </section>
 
-  <!-- 2. 분할 워크스페이스 (에이전트 대화 / 구간 정리 / 영향 시뮬레이션 / 자료함) -->
+  <!-- 2. 분할 워크스페이스 (에이전트 대화 / 캘린더·구간 정리 / 자료함) -->
   <section class="view" id="view-workspace">
     <aside id="left-pane">
       <!-- (A) 에이전트 대화 -->
@@ -809,7 +922,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
         <div class="sec-head">
           <div>
             <h2>에이전트 대화</h2>
-            <p>질문 의도에 맞춰 검색·구간 요약·영향 추적·정정 시뮬레이션을 수행합니다.</p>
+            <p>질문 의도에 맞춰 검색·기간 정리·일정 정리를 수행하고, 근거 파일을 오른쪽에 엽니다.</p>
           </div>
           <div style="display:flex;gap:6px">
             <button type="button" class="btn sm ghost" id="btn-clear-chat">대화 비우기</button>
@@ -818,100 +931,54 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
         </div>
         <div id="chat-feed"></div>
         <form class="chat-form" id="chat-form" autocomplete="off">
-          <input class="chat-input" id="chat-q" placeholder="질문이나 지시를 입력하세요 (예: 11월 내용 정리해줘 / m2 고치면 어디 바뀌어?)">
+          <input class="chat-input" id="chat-q" placeholder="질문이나 지시를 입력하세요 (예: 11월 내용 정리해줘 / 프로브 교체 언제였지?)">
           <button type="submit" class="btn pri">보내기</button>
         </form>
       </div>
 
-      <!-- (B) 구간 내용 정리 -->
-      <div class="pane-section" id="sec-period">
+      <!-- (B) 캘린더 · 구간 정리 -->
+      <div class="pane-section" id="sec-calendar">
         <div class="sec-head">
           <div>
-            <h2>구간 내용 종합 정리</h2>
-            <p>선택한 기간의 문서(PDF·PPT·엑셀) 본문, 실험 결과, 지연·특이사항을 종합합니다.</p>
+            <h2>캘린더 · 구간 정리</h2>
+            <p>날짜를 누르면 그날 문서, 두 날짜를 차례로 누르면(또는 Shift+클릭) 기간이 선택됩니다.</p>
           </div>
           <button type="button" class="btn sm" onclick="switchView('home')">← 홈</button>
         </div>
-        <form class="form-card" id="period-form">
-          <div class="preset-row">
-            <span style="font-size:11.5px;color:var(--muted);font-weight:600;margin-right:4px">빠른 구간:</span>
-            <button type="button" class="btn sm" data-range="all">전체 기간</button>
-            <button type="button" class="btn sm" data-range="30d">최근 30일</button>
-            <button type="button" class="btn sm" data-range="14d">최근 14일</button>
-            <button type="button" class="btn sm" data-range="nov">11월 전체</button>
-            <button type="button" class="btn sm" data-range="week">이번 주</button>
-          </div>
-          <div class="field-row">
-            <div class="field-group"><label for="p-from">시작일</label><input type="date" class="inp" id="p-from" required></div>
-            <div class="field-group"><label for="p-to">종료일</label><input type="date" class="inp" id="p-to" required></div>
-          </div>
-          <div class="field-row">
-            <div class="field-group"><label for="p-exp">프로젝트 범위</label><select class="inp" id="p-exp"></select></div>
-            <div class="field-group"><label for="p-q">주제·키워드 필터 (선택)</label><input class="inp" id="p-q" placeholder="예: 프로브, 경도, 재확인 (비우면 전체)"></div>
-          </div>
-          <button type="submit" class="btn pri" style="justify-content:center">구간 내용 종합 정리 생성</button>
-        </form>
-        <div class="scroll-out" id="period-out">
-          <div class="empty">위에서 날짜 구간을 선택하고 <b>[구간 내용 종합 정리 생성]</b>을 누르면 문서별 핵심 내용과 실험 요약이 여기에 생성됩니다.</div>
-        </div>
-      </div>
-
-      <!-- (C) 영향 · 시뮬레이션 -->
-      <div class="pane-section" id="sec-impact">
-        <div class="sec-head">
-          <div>
-            <h2>오류 영향 추적 · 정정 시뮬레이션</h2>
-            <p>원본 데이터와 승인본을 건드리지 않고 영향 범위와 수치 변화를 검증합니다.</p>
-          </div>
-          <button type="button" class="btn sm" onclick="switchView('home')">← 홈</button>
-        </div>
-        <div class="form-card">
-          <div class="seg-switch">
-            <button type="button" class="seg-btn on" id="im-tab-where">① 어디를 고쳐야 하나 (위치 추적)</button>
-            <button type="button" class="seg-btn" id="im-tab-prev">② 가정 정정 시뮬레이션 (What-if)</button>
-          </div>
-
-          <form id="where-form" style="display:flex;flex-direction:column;gap:8px">
-            <div class="field-row">
-              <div class="field-group">
-                <label for="w-kind">추적 기준</label>
-                <select class="inp" id="w-kind">
-                  <option value="row">측정행 ID (예: m2)</option>
-                  <option value="batch">제조 배치 ID (예: A2, C10-2)</option>
-                  <option value="formulation">배합·조건 (예: A, C10)</option>
-                </select>
-              </div>
-              <div class="field-group">
-                <label for="w-val">대상 선택 또는 직접 입력</label>
-                <input class="inp" id="w-val" list="w-datalist" placeholder="예: m2" required>
-                <datalist id="w-datalist"></datalist>
-              </div>
+        <div class="scroll-out" id="cal-scroll">
+          <div class="cal-card">
+            <div class="cal-top">
+              <button type="button" class="btn sm ghost" id="cal-prev" aria-label="이전 달">◀</button>
+              <button type="button" class="cal-title" id="cal-title" title="이 달 전체를 기간으로 선택"></button>
+              <button type="button" class="btn sm ghost" id="cal-next" aria-label="다음 달">▶</button>
+              <select class="inp cal-exp" id="cal-exp" aria-label="프로젝트 범위"></select>
             </div>
-            <button type="submit" class="btn pri" style="justify-content:center">연결된 보고서·슬라이드·외부 파일 찾기</button>
+            <div class="cal-months" id="cal-months"></div>
+            <div class="cal-grid" id="cal-grid" role="grid"></div>
+            <div class="cal-legend"><span><i class="dot k-PPT"></i>PPT</span><span><i class="dot k-PDF"></i>PDF</span><span><i class="dot k-엑셀"></i>엑셀</span>
+              <span><i class="dot k-bad"></i>읽지 못함</span><span><i class="ev-mark">●</i>일정(마감·회의)</span><span class="cal-mt">ⓜ 이름에 날짜가 없어 수정일 기준</span></div>
+          </div>
+          <form class="form-card cal-sel" id="period-form" autocomplete="off">
+            <div class="preset-row">
+              <span style="font-size:11.5px;color:var(--muted);font-weight:600;margin-right:4px">빠른 구간:</span>
+              <button type="button" class="btn sm" data-range="week">이번 주</button>
+              <button type="button" class="btn sm" data-range="14d">최근 14일</button>
+              <button type="button" class="btn sm" data-range="month">보고 있는 달</button>
+              <button type="button" class="btn sm" data-range="all">전체 기간</button>
+            </div>
+            <div class="field-row">
+              <div class="field-group"><label for="p-from">시작일</label><input type="date" class="inp" id="p-from" required></div>
+              <div class="field-group"><label for="p-to">종료일</label><input type="date" class="inp" id="p-to" required></div>
+              <div class="field-group"><label for="p-q">키워드 (선택)</label><input class="inp" id="p-q" placeholder="예: 프로브, 경도"></div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button type="submit" class="btn pri" style="flex:1;justify-content:center" id="p-run">이 기간 내용 정리</button>
+              <button type="button" class="btn" id="p-files">이 기간 파일 목록</button>
+            </div>
           </form>
-
-          <form id="sim-form" style="display:none;flex-direction:column;gap:8px">
-            <div class="field-row">
-              <div class="field-group"><label for="s-ver">기준 버전</label><select class="inp" id="s-ver"></select></div>
-              <div class="field-group"><label for="s-row">대상 측정행 ID</label><input class="inp" id="s-row" list="s-row-list" placeholder="예: m2" required><datalist id="s-row-list"></datalist></div>
-            </div>
-            <div class="field-row">
-              <div class="field-group">
-                <label for="s-op">가정 작업</label>
-                <select class="inp" id="s-op">
-                  <option value="batch_id">배치(batch_id) 변경</option>
-                  <option value="value">측정값(value) 변경</option>
-                  <option value="formulation">배합(formulation) 변경</option>
-                  <option value="exclude">해당 측정행 제외</option>
-                </select>
-              </div>
-              <div class="field-group" id="s-val-wrap"><label for="s-val">새 값</label><input class="inp" id="s-val" placeholder="예: A1"></div>
-            </div>
-            <button type="submit" class="btn pri" style="justify-content:center">저장 없이 결과 변화 시뮬레이션</button>
-          </form>
-        </div>
-        <div class="scroll-out" id="impact-out">
-          <div class="empty">측정행(예: <code>m2</code>)이나 배치를 선택해 실행하면 영향 받는 슬라이드·보고서 문장과 수동 수정 대상 파일이 표시됩니다.</div>
+          <div id="period-out">
+            <div class="empty">날짜를 누르면 그날 문서 목록이, <b>[이 기간 내용 정리]</b>를 누르면 날짜별 흐름·문서 요지·공통 주제·확인할 점이 여기에 나옵니다.</div>
+          </div>
         </div>
       </div>
 
@@ -920,7 +987,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
         <div class="sec-head">
           <div>
             <h2>자료함 · 통합 검색</h2>
-            <p>등록된 엑셀·PPT·PDF와 실험 기록을 검색하고 오른쪽에서 원본을 확인합니다.</p>
+            <p>등록된 엑셀·PPT·PDF와 프로젝트 기록을 검색하고 오른쪽에서 원본을 확인합니다.</p>
           </div>
           <button type="button" class="btn sm" onclick="switchView('home')">← 홈</button>
         </div>
@@ -968,13 +1035,13 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
 
 <div class="pop" id="pop">
   <h4>자료 추가 (엑셀 · PPT · PDF)</h4>
-  <label style="font-size:12px;color:var(--muted);font-weight:600">연결할 실험 프로젝트 (선택)</label>
+  <label style="font-size:12px;color:var(--muted);font-weight:600">연결할 프로젝트 (선택)</label>
   <select id="sel-exp"></select>
   <div class="row">
     <label for="in-files" class="btn pri" id="b-files" role="button" tabindex="0">파일 선택</label>
     <label for="in-dir" class="btn" id="b-dir" role="button" tabindex="0">폴더째 선택</label>
   </div>
-  <div class="hint">탐색기에서 파일이나 폴더를 <b>이 화면 아무 곳에나 끌어다 놓아도</b> 바로 추가됩니다. 추가 즉시 본문·표·발표자 노트·쪽 번호가 색인되어 에이전트가 활용합니다.</div>
+  <div class="hint">탐색기에서 파일이나 폴더를 <b>이 화면 아무 곳에나 끌어다 놓아도</b> 됩니다. 원본 파일은 바이트 그대로 복사되며, 진행률(%)을 보여 줍니다. 지원하지 않는 형식은 보내기 전에 걸러 냅니다.</div>
 </div>
 
 <div id="toast"></div>
@@ -1003,10 +1070,11 @@ function switchView(v){
   $('#view-workspace').classList.toggle('on',!isHome);
   $('#btn-toggle-wide').hidden=isHome;
   if(!isHome){
-    ['agent','period','impact','library'].forEach(k=>$('#sec-'+k).classList.toggle('on',k===v));
+    ['agent','calendar','library'].forEach(k=>$('#sec-'+k).classList.toggle('on',k===v));
   }
   if(v==='agent'){renderChat();setTimeout(()=>$('#chat-q').focus(),30)}
   if(v==='library'&&!ITEMS.length)recent();
+  if(v==='calendar')calRender();
 }
 $('#btn-home').onclick=()=>switchView('home');
 $$('.nav-tab').forEach(b=>b.onclick=()=>switchView(b.dataset.view));
@@ -1025,7 +1093,7 @@ async function loadState(){
 
   const opts='<option value="">연결 안 함 (공통/미분류 문서)</option>'+(STATE.exps||[]).map(e=>`<option value="${esc(e.id)}">${esc(e.title)} (${esc(e.id)})</option>`).join('');
   $('#sel-exp').innerHTML=opts;
-  $('#p-exp').innerHTML='<option value="">전체 프로젝트 + 공통 문서</option>'+(STATE.exps||[]).map(e=>`<option value="${esc(e.id)}">${esc(e.title)} (${esc(e.id)})</option>`).join('');
+  $('#cal-exp').innerHTML='<option value="">전체 프로젝트 + 공통 문서</option>'+(STATE.exps||[]).map(e=>`<option value="${esc(e.id)}">${esc(e.title)} (${esc(e.id)})</option>`).join('');
 
   const b=STATE.bounds||{};
   if(b.min&&!$('#p-from').value)$('#p-from').value=b.min;
@@ -1033,16 +1101,10 @@ async function loadState(){
   if(b.min&&b.max)$('#home-range-hint').textContent=`기록 범위: ${b.min} ~ ${b.max}`;
   $('#home-file-hint').textContent=`현재 ${s.indexed||0}개 문서 색인됨`;
 
-  /* 시뮬레이터 드롭다운 채우기 */
-  const cat=STATE.catalog||{versions:[],rows:[],batches:[],forms:[]};
-  $('#s-ver').innerHTML=cat.versions.length?cat.versions.map(v=>`<option value="${esc(v.id)}">${esc(v.id)} — ${esc(v.title)} (${v.status==='approved'?'승인본':'초안'})</option>`).join(''):'<option value="">등록된 버전 없음</option>';
-  $('#s-row-list').innerHTML=cat.rows.map(r=>`<option value="${esc(r)}">`).join('');
-  syncWhereDatalist();
-
   /* 홈 화면: 샘플 안내 배너 + 최근 문서 + 프로젝트 목록 */
   const hasDemo=(STATE.exps||[]).some(e=>e.is_demo);
   $('#demo-banner-slot').innerHTML=hasDemo?`<div class="demo-banner">
-    <span>💡 <b>체험용 샘플 데이터</b>(엑셀·PPT·PDF 5종 및 실험 2건)가 미리 준비되어 있어 바로 기능을 시험해 볼 수 있습니다. 우측 상단 <b>[＋ 자료 추가]</b>로 내 문서를 올리면 즉시 함께 색인됩니다.</span>
+    <span>💡 <b>체험용 샘플 데이터</b>(식품 실험 예시: 엑셀·PPT·PDF와 프로젝트 2건)가 미리 들어 있습니다. 연구 자료가 아니어도 됩니다 — 업무 보고서·회의 자료·강의 PPT 등 내 문서를 <b>[＋ 자료 추가]</b>로 올려 보세요.</span>
   </div>`:'';
 
   const rec=await api('/api/recent');
@@ -1071,8 +1133,8 @@ async function loadState(){
         승인본: <b>${esc(e.approved||'없음')}</b>${e.draft?` · 정정 초안: <b style="color:var(--draft-ink)">${esc(e.draft)}</b>`:''}
       </div>
     </div>
-    <button type="button" class="btn sm" data-brief="${esc(e.title)}">종합 브리핑</button>
-  </li>`).join('')||'<li class="empty" style="padding:16px">등록된 실험 프로젝트가 없습니다.</li>';
+    <button type="button" class="btn sm" data-brief="${esc(e.title)}">정리</button>
+  </li>`).join('')||'<li class="empty" style="padding:16px">등록된 프로젝트가 없습니다. 문서만 올려도 검색·캘린더·기간 정리는 모두 됩니다.</li>';
   el.querySelectorAll('[data-brief]').forEach(b=>b.onclick=()=>askAgent(b.dataset.brief+' 실험 정리해줘'));
 }
 
@@ -1082,11 +1144,11 @@ function tags(x){const t=[];if(x.exp)t.push(`<span class="tag">${esc(x.exp)}</sp
   if(x.label)t.push(`<span class="tag">${esc(x.label)}</span>`);if(x.confidence)t.push(`<span class="tag ${x.confidence==='모호'?'warn':''}">신뢰: ${esc(x.confidence)}</span>`);
   return t.length?`<div class="tags">${t.join('')}</div>`:''}
 
-function renderCitationCards(cits,q){
+function renderCitationCards(cits,q,label,limit){
   if(!cits||!cits.length)return '';
   return `<div class="cit-box">
-    <div class="cit-lbl"><span>📎 연결된 근거 자료 (${cits.length}건 · 클릭하면 오른쪽에 열림)</span></div>
-    <div class="cit-list">${cits.slice(0,12).map((x,i)=>`<div class="item cit-item" data-badge="${esc(x.badge)}" data-pv="${esc(x.pv)}" data-title="${esc(x.title)}">
+    <div class="cit-lbl"><span>${label||`📎 연결된 근거 자료 (${cits.length}건 · 클릭하면 오른쪽에 열림)`}</span></div>
+    <div class="cit-list">${cits.slice(0,limit||12).map((x,i)=>`<div class="item cit-item" data-badge="${esc(x.badge)}" data-pv="${esc(x.pv)}" data-title="${esc(x.title)}">
       <div class="badge b-${esc(x.badge)}">${esc(x.badge)}</div>
       <div><div class="it-top"><div class="it-title">${esc(x.title)}</div><div class="it-date">${esc(x.date||'')}</div></div>
       <div class="it-loc">${esc(x.loc||'')}</div><div class="it-text">${mark(x.text||'',q||'')}</div>${tags(x)}</div>
@@ -1113,6 +1175,7 @@ function autoPickBestCitation(container){
 
 async function openPreviewByPv(pv,fallbackTitle,extra){
   if(!pv)return;
+  window._curPv=pv;window._curExtra=extra||'';
   $('#pv-head').innerHTML=`<div><div class="t">${esc(fallbackTitle||'문서 불러오는 중')}</div><div class="s">불러오는 중…</div></div>`;
   $('#pv-body').innerHTML='';
   const p=await api('/api/preview?'+pv+(extra||''));
@@ -1132,6 +1195,14 @@ function showPreview(p,basePv){
   $('#pv-body').querySelectorAll('.sheet-tab').forEach(b=>b.onclick=()=>openPreviewByPv(basePv,p.title,'&sheet='+encodeURIComponent(b.dataset.sheet)));
   $('#pv-body').querySelectorAll('.pv-tab').forEach(b=>b.onclick=()=>{$('#pv-body').querySelectorAll('.pv-tab').forEach(t=>t.classList.toggle('on',t===b));
     $('#pv-body').querySelectorAll('.pv-pane').forEach(pn=>pn.hidden=pn.dataset.i!==b.dataset.i)});
+  $('#pv-body').querySelectorAll('.deck-switch').forEach(sw=>sw.querySelectorAll('.deck-tab').forEach(b=>b.onclick=()=>{
+    sw.querySelectorAll('.deck-tab').forEach(t=>t.classList.toggle('on',t===b));
+    sw.querySelectorAll('.deck-pane').forEach(pn=>pn.hidden=pn.dataset.i!==b.dataset.i);
+    const t=[...sw.querySelectorAll('#pv-target')].find(e=>e.offsetParent!==null);if(t)t.scrollIntoView({block:'start'})}));
+  /* 원본 모양 변환이 아직 끝나지 않았으면 잠시 뒤 같은 문서를 다시 연다(다른 문서를 열었으면 중단) */
+  clearTimeout(window._pvRetry);
+  if(p.pending&&basePv){const tries=(window._pvTries&&window._pvTries.pv===basePv)?window._pvTries.n+1:1;window._pvTries={pv:basePv,n:tries};
+    if(tries<=40)window._pvRetry=setTimeout(()=>{if(window._curPv===basePv)openPreviewByPv(basePv,p.title,window._curExtra||'')},3000)}
   const f=$('#pv-body').querySelector('iframe');if(f)f.onload=()=>{try{const d=f.contentDocument,st=d.createElement('style');
     st.textContent='.el:target,.hl{background:#fef08a!important;outline:2px solid #eab308;border-radius:4px}body{padding:0 12px}';d.head.appendChild(st);
     const t=f.dataset.el&&d.getElementById(f.dataset.el);if(t){t.classList.add('hl');t.scrollIntoView({block:'center'})}}catch(e){}};
@@ -1146,20 +1217,18 @@ function renderChat(){
   if(!CHAT_LOG.length){
     feed.innerHTML=`<div class="msg-agent">
       <div class="agent-body">
-        <h3 style="margin-top:0">안녕하세요, 연구·문서 추적 에이전트 labtrace입니다.</h3>
+        <h3 style="margin-top:0">안녕하세요, 문서 찾기·정리 에이전트 labtrace입니다.</h3>
         <p>단순 키워드 검색뿐 아니라 아래 작업을 자연어로 지시하실 수 있습니다.</p>
         <ul>
           <li><b>기간별 내용 종합 정리</b>: <code>"11월 자료 내용 정리해줘"</code>, <code>"2026-11-16~2026-12-01 내용 요약해줘"</code></li>
           <li><b>근거 위치 검색</b>: <code>"프로브 교체 언제였지?"</code>, <code>"랩미팅 PPT에서 재확인 찾아줘"</code></li>
-          <li><b>오류 수정 범위 추적</b>: <code>"m2 잘못됐는데 어디 고쳐야 해?"</code></li>
-          <li><b>저장 없는 정정 시뮬레이션</b>: <code>"m2 배치를 A1로 바꾸면 결과가 어떻게 돼?"</code></li>
+          <li><b>일정 정리</b>: <code>"이번 주 일정 정리해줘"</code></li>
         </ul>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">
         <button type="button" class="ex-pill" data-q="2026-11-16 ~ 2026-12-01 자료 내용 종합 정리해줘">2026-11-16 ~ 12-01 내용 정리</button>
         <button type="button" class="ex-pill" data-q="프로브 교체 기록 찾아줘">프로브 교체 근거 찾기</button>
-        <button type="button" class="ex-pill" data-q="m2 고치면 어디 바뀌어?">m2 수정 영향 범위</button>
-        <button type="button" class="ex-pill" data-q="m2 배치를 A1로 바꾸면?">m2→A1 시뮬레이션</button>
+        <button type="button" class="ex-pill" data-q="이번 주 일정 정리해줘">이번 주 일정 정리</button>
       </div>
     </div>`;
     feed.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>askAgent(b.dataset.q));
@@ -1221,86 +1290,92 @@ $$('[data-ask]').forEach(b=>b.onclick=()=>askAgent(b.dataset.ask));
 $('#chat-form').onsubmit=e=>{e.preventDefault();const v=$('#chat-q').value;if(v.trim()){$('#chat-q').value='';askAgent(v)}};
 $('#btn-clear-chat').onclick=()=>{CHAT_LOG=[];renderChat()};
 
-/* ---------------- (B) 구간 내용 종합 정리 기능 ---------------- */
-function shiftDays(iso,delta){
-  const d=new Date(iso+'T00:00:00');d.setDate(d.getDate()+delta);
-  return d.toISOString().slice(0,10);
+/* ---------------- (B) 캘린더 · 구간 정리 ---------------- */
+let CAL={ym:'',data:null,pending:null};
+const WD=['월','화','수','목','금','토','일'];
+function shiftDays(iso,delta){const d=new Date(iso+'T00:00:00');d.setDate(d.getDate()+delta);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+function shiftMonth(ym,delta){let y=+ym.slice(0,4),m=+ym.slice(5)+delta;while(m<1){m+=12;y--}while(m>12){m-=12;y++}return `${y}-${String(m).padStart(2,'0')}`}
+function monthEnd(ym){const y=+ym.slice(0,4),m=+ym.slice(5);return `${ym}-${String(new Date(y,m,0).getDate()).padStart(2,'0')}`}
+async function calRender(ym){
+  const qs=new URLSearchParams({ym:ym||CAL.ym||'',exp:$('#cal-exp').value});
+  let d;try{d=await api('/api/calendar?'+qs.toString())}catch(e){$('#cal-grid').innerHTML=`<div class="pv-note">${esc(e.message)}</div>`;return}
+  CAL.data=d;CAL.ym=d.ym;
+  $('#cal-title').textContent=`${d.year}년 ${d.month}월`;
+  $('#cal-months').innerHTML=d.months.length>1?'<span>문서가 있는 달:</span>'+d.months.map(m=>`<button type="button" class="mchip${m===d.ym?' on':''}" data-ym="${m}">${m}</button>`).join(''):'';
+  $('#cal-months').querySelectorAll('.mchip').forEach(b=>b.onclick=()=>calRender(b.dataset.ym));
+  let h=WD.map((w,k)=>`<div class="cal-wd${k>=5?' we':''}">${w}</div>`).join('');
+  for(let k=0;k<d.first_weekday;k++)h+='<div class="cal-cell blank"></div>';
+  for(let n=1;n<=d.n_days;n++){
+    const iso=`${d.ym}-${String(n).padStart(2,'0')}`, x=d.days[iso]||{n:0,kinds:{},mtime:0,bad:0,events:[]};
+    const wdi=(d.first_weekday+n-1)%7;
+    const chips=Object.entries(x.kinds).map(([k,c])=>`<span class="kc k-${esc(k)}">${esc(k)} ${c}</span>`).join('')+(x.bad?`<span class="kc k-bad">읽지 못함 ${x.bad}</span>`:'');
+    const tip=[`${iso} (${WD[wdi]})`,...Object.entries(x.kinds).map(([k,c])=>`${k} ${c}개`),x.bad?`읽지 못한 파일 ${x.bad}개`:'',
+      x.mtime?`이름에 날짜가 없어 수정일 기준 ${x.mtime}개`:'',...x.events].filter(Boolean).join('\n');
+    h+=`<button type="button" class="cal-cell${x.n||x.bad?' has':''}${iso===d.today?' today':''}${wdi>=5?' we':''}" data-d="${iso}" title="${esc(tip)}">
+      <span class="dn">${n}${x.mtime?'<i class="mt" aria-label="수정일 기준">ⓜ</i>':''}${x.events.length?`<i class="ev-mark" aria-label="일정 ${x.events.length}개">●</i>`:''}</span>
+      <span class="kcs">${chips}</span></button>`}
+  $('#cal-grid').innerHTML=h;
+  $('#cal-grid').querySelectorAll('.cal-cell[data-d]').forEach(c=>c.onclick=e=>calClick(c.dataset.d,e.shiftKey));
+  calPaintSel();
+}
+function calPaintSel(){const a=$('#p-from').value,b=$('#p-to').value;
+  $$('#cal-grid .cal-cell[data-d]').forEach(c=>{const x=c.dataset.d;c.classList.toggle('sel',!!a&&!!b&&x>=a&&x<=b);c.classList.toggle('edge',x===a||x===b);
+    c.classList.toggle('armed',x===CAL.pending)})}
+function calClick(iso,shift){
+  const anchor=CAL.pending||(shift?$('#p-from').value:null);
+  if(anchor&&anchor!==iso){const [a,b]=anchor<iso?[anchor,iso]:[iso,anchor];
+    $('#p-from').value=a;$('#p-to').value=b;CAL.pending=null;calPaintSel();runPeriod();return}
+  $('#p-from').value=iso;$('#p-to').value=iso;CAL.pending=iso;calPaintSel();showFiles(iso,iso);
+}
+async function showFiles(a,b){
+  const out=$('#period-out');out.innerHTML='<div class="empty">파일 목록을 불러오는 중…</div>';
+  try{const r=await api('/api/day?'+new URLSearchParams({from:a,to:b,exp:$('#cal-exp').value}).toString());
+    const lbl=a===b?`${a} (${WD[(new Date(a+'T00:00:00').getDay()+6)%7]})`:`${a} ~ ${b}`;
+    const hint=a===b?'<div class="cal-hint">다른 날짜를 한 번 더 누르면 그 날짜까지 기간이 선택되고 내용 정리가 나옵니다.</div>':'';
+    out.innerHTML=r.items.length?`${hint}${renderCitationCards(r.items,'',`📄 ${esc(lbl)}의 파일 ${r.items.length}개 · 클릭하면 오른쪽에 열림`,200)}
+      <button type="button" class="btn sm" id="p-run2" style="margin-top:8px">이 ${a===b?'날':'기간'} 내용 정리 →</button>`
+      :`${hint}<div class="empty">${esc(lbl)}에 날짜가 붙은 파일이 없습니다.</div>`;
+    bindCitationClicks(out);const b2=$('#p-run2');if(b2)b2.onclick=runPeriod;
+  }catch(e){out.innerHTML=`<div class="pv-note">${esc(e.message)}</div>`}
 }
 $$('[data-range]').forEach(b=>b.onclick=()=>{
-  const td=(STATE.bounds&&STATE.bounds.today)||new Date().toISOString().slice(0,10);
-  const k=b.dataset.range;
+  const td=(STATE.bounds&&STATE.bounds.today)||shiftDays(new Date().toISOString().slice(0,10),0), k=b.dataset.range;
   if(k==='all'){$('#p-from').value=STATE.bounds.min||td;$('#p-to').value=STATE.bounds.max||td}
-  else if(k==='30d'){$('#p-from').value=shiftDays(td,-30);$('#p-to').value=td}
-  else if(k==='14d'){$('#p-from').value=shiftDays(td,-14);$('#p-to').value=td}
-  else if(k==='nov'){const y=td.slice(0,4);$('#p-from').value=`${y}-11-01`;$('#p-to').value=`${y}-11-30`}
-  else if(k==='week'){const d=new Date(td+'T00:00:00');const wd=(d.getDay()+6)%7;const m=shiftDays(td,-wd);$('#p-from').value=m;$('#p-to').value=shiftDays(m,6)}
+  else if(k==='14d'){$('#p-from').value=shiftDays(td,-13);$('#p-to').value=td}
+  else if(k==='month'){const ym=CAL.ym||td.slice(0,7);$('#p-from').value=ym+'-01';$('#p-to').value=monthEnd(ym)}
+  else if(k==='week'){const wd=(new Date(td+'T00:00:00').getDay()+6)%7, m=shiftDays(td,-wd);$('#p-from').value=m;$('#p-to').value=shiftDays(m,6)}
+  CAL.pending=null;const ym=$('#p-from').value.slice(0,7);if(ym!==CAL.ym)calRender(ym);else calPaintSel();runPeriod();
 });
-$('#period-form').onsubmit=async e=>{
-  e.preventDefault();
+$('#cal-prev').onclick=()=>calRender(shiftMonth(CAL.ym,-1));
+$('#cal-next').onclick=()=>calRender(shiftMonth(CAL.ym,1));
+$('#cal-title').onclick=()=>{$('#p-from').value=CAL.ym+'-01';$('#p-to').value=monthEnd(CAL.ym);CAL.pending=null;calPaintSel();runPeriod()};
+$('#cal-exp').onchange=()=>calRender();
+$('#p-files').onclick=()=>{if($('#p-from').value&&$('#p-to').value)showFiles($('#p-from').value,$('#p-to').value)};
+['#p-from','#p-to'].forEach(sel=>$(sel).onchange=()=>{CAL.pending=null;const ym=$('#p-from').value.slice(0,7);if(ym&&ym!==CAL.ym)calRender(ym);else calPaintSel()});
+async function runPeriod(){
   const out=$('#period-out');
-  out.innerHTML='<div class="empty">구간 내 문서·실험·일정 내용을 분석하고 있습니다…</div>';
-  const qs=new URLSearchParams({from:$('#p-from').value,to:$('#p-to').value,exp:$('#p-exp').value,q:$('#p-q').value});
+  if(!$('#p-from').value||!$('#p-to').value){out.innerHTML='<div class="pv-note">시작일과 종료일을 고르세요.</div>';return}
+  out.innerHTML='<div class="empty">기간 안의 문서·프로젝트·일정 내용을 정리하고 있습니다…</div>';
+  const qs=new URLSearchParams({from:$('#p-from').value,to:$('#p-to').value,exp:$('#cal-exp').value,q:$('#p-q').value});
   try{
     const r=await api('/api/period?'+qs.toString());
-    out.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <span style="font-size:12px;color:var(--muted)">분석 완료 (${r.elapsed_ms} ms) · 문서 ${r.doc_count}건 · 실험 ${r.exp_count}건 · 일정 ${r.task_count}건</span>
+    out.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
+        <span style="font-size:12px;color:var(--muted)">${esc(r.start)} ~ ${esc(r.end)} · 문서 ${r.doc_count}건 · 프로젝트 ${r.exp_count}건 · 일정 ${r.task_count}건 · ${r.elapsed_ms} ms</span>
         <div style="display:flex;gap:6px">
-          <button type="button" class="btn sm" id="p-copy">리포트 복사</button>
+          <button type="button" class="btn sm" id="p-copy">복사</button>
           <button type="button" class="btn sm" id="p-print">인쇄 / PDF</button>
         </div>
       </div>
       <div class="agent-body doc">${r.html}</div>
       ${renderCitationCards(r.citations,$('#p-q').value)}`;
     $('#p-copy').onclick=async()=>{await navigator.clipboard.writeText(r.plain);$('#p-copy').textContent='복사됨 ✓'};
-    $('#p-print').onclick=()=>{const w=window.open('');w.document.write('<meta charset=utf-8><body style="font-family:Malgun Gothic;max-width:820px;margin:2em auto;line-height:1.65">'+r.html);w.print()};
+    $('#p-print').onclick=()=>{const w=window.open('');w.document.write('<meta charset=utf-8><title>'+esc(r.title)+'</title><body style="font-family:Malgun Gothic,sans-serif;max-width:820px;margin:2em auto;line-height:1.65">'+r.html);w.document.close();w.print()};
     bindCitationClicks(out);
-    autoPickBestCitation(out);
+    out.scrollIntoView({block:'start',behavior:'smooth'});
   }catch(err){out.innerHTML=`<div class="pv-note">${esc(err.message)}</div>`}
-};
-
-/* ---------------- (C) 오류 영향 추적 · 정정 시뮬레이션 ---------------- */
-function syncWhereDatalist(){
-  const k=$('#w-kind').value, cat=STATE.catalog||{rows:[],batches:[],forms:[]};
-  const arr=k==='row'?cat.rows:k==='batch'?cat.batches:cat.forms;
-  $('#w-datalist').innerHTML=(arr||[]).map(v=>`<option value="${esc(v)}">`).join('');
-  if(arr&&arr.length&&!$('#w-val').value)$('#w-val').value=arr[0];
 }
-$('#w-kind').onchange=()=>{$('#w-val').value='';syncWhereDatalist()};
-$('#im-tab-where').onclick=()=>{$('#im-tab-where').classList.add('on');$('#im-tab-prev').classList.remove('on');$('#where-form').style.display='flex';$('#sim-form').style.display='none'};
-$('#im-tab-prev').onclick=()=>{$('#im-tab-prev').classList.add('on');$('#im-tab-where').classList.remove('on');$('#sim-form').style.display='flex';$('#where-form').style.display='none'};
-$('#s-op').onchange=()=>{$('#s-val-wrap').style.display=$('#s-op').value==='exclude'?'none':'flex'};
-
-$('#where-form').onsubmit=async e=>{
-  e.preventDefault();
-  const out=$('#impact-out');out.innerHTML='<div class="empty">영향 범위를 추적하는 중…</div>';
-  const qs=new URLSearchParams({action:'where',[$('#w-kind').value]:$('#w-val').value});
-  try{
-    const r=await api('/api/whatif?'+qs.toString());
-    out.innerHTML=`<div class="pv-note" style="background:var(--acc-soft);border-color:var(--acc-border);color:var(--acc-hover)"><b>${esc(r.summary)}</b></div>
-      ${renderCitationCards(r.items,$('#w-val').value)||'<div class="empty">연결된 문서나 슬라이드가 없습니다.</div>'}`;
-    bindCitationClicks(out);
-    autoPickBestCitation(out);
-  }catch(err){out.innerHTML=`<div class="pv-note">${esc(err.message)}</div>`}
-};
-
-$('#sim-form').onsubmit=async e=>{
-  e.preventDefault();
-  const out=$('#impact-out');out.innerHTML='<div class="empty">저장 없이 정정 영향을 계산하는 중…</div>';
-  const op=$('#s-op').value;
-  const qs=new URLSearchParams({action:'preview',version:$('#s-ver').value,row:$('#s-row').value,op:op==='exclude'?'exclude':'set',field:op,value:$('#s-val').value});
-  try{
-    const r=await api('/api/whatif?'+qs.toString());
-    out.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <span class="tag draft">재검토 필요 요소 ${r.flagged_count}개 · 원본 변경 0건</span>
-        <button type="button" class="btn sm" id="s-copy">결과 복사</button>
-      </div>
-      <div class="agent-body">${r.html}</div>
-      ${renderCitationCards(r.citations,$('#s-row').value)}`;
-    $('#s-copy').onclick=async()=>{await navigator.clipboard.writeText(r.plain);$('#s-copy').textContent='복사됨 ✓'};
-    bindCitationClicks(out);
-    autoPickBestCitation(out);
-  }catch(err){out.innerHTML=`<div class="pv-note">${esc(err.message)}</div>`}
-};
+$('#period-form').onsubmit=e=>{e.preventDefault();CAL.pending=null;calPaintSel();runPeriod()};
 
 /* ---------------- (D) 자료함 · 통합 검색 ---------------- */
 function filters(){const g={};ITEMS.forEach(x=>g[x.group]=(g[x.group]||0)+1);const ks=Object.keys(g);
@@ -1353,16 +1428,52 @@ function toast(lines,keep){const t=$('#toast');
 async function walk(entry,path,out){if(entry.isFile){await new Promise(r=>entry.file(f=>{out.push([f,path+f.name]);r()},()=>r()));return}
   if(entry.isDirectory){const rd=entry.createReader();let batch;do{batch=await new Promise(r=>rd.readEntries(r,()=>r([])));
     for(const e of batch)await walk(e,path+entry.name+'/',out)}while(batch.length)}}
-async function upload(pairs){const exp=$('#sel-exp').value;if(!pairs.length)return;const log=[];let ok=0;
-  for(let i=0;i<pairs.length;i++){const [f,rel]=pairs[i];toast([['추가 중',`${i+1}/${pairs.length} ${rel}`,'sk'],...log.slice(-12)],true);
-    try{const buf=await f.arrayBuffer();
-      const r=await api('/api/upload',{method:'POST',body:buf,headers:{...H,'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(rel),'X-Mtime':String(Math.floor((f.lastModified||Date.now())/1000)),'X-Exp':exp}});
+/* 업로드: 파일을 디스크에서 바로 스트리밍(XHR) → 바이트 단위 진행률. 3개까지 동시에 전송해 파일 사이 대기 시간을 겹친다.
+   지원하지 않는 형식·임시 잠금 파일·너무 큰 파일은 보내기 전에 걸러 낸다(폴더째 넣을 때 불필요한 전송 제거). */
+const UP_EXT=['.xlsx','.xlsm','.pptx','.pdf'], UP_MAX=300*1024*1024, UP_PAR=3;
+const UP_WHY={'.xls':'구형 엑셀(.xls) — .xlsx로 저장하면 추가 가능','.ppt':'구형 PPT(.ppt) — .pptx로 저장하면 추가 가능','.docx':'Word — 아직 미지원','.hwp':'한글(.hwp) — 미지원','.csv':'CSV — 아직 미지원'};
+const fmtMB=b=>(b/1048576).toFixed(b<10485760?1:0)+' MB';
+function xhrUpload(body,rel,mtime,exp,onProg){return new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('POST','/api/upload');
+  x.setRequestHeader('X-Labtrace','1');x.setRequestHeader('Content-Type','application/octet-stream');
+  x.setRequestHeader('X-Filename',encodeURIComponent(rel));x.setRequestHeader('X-Mtime',String(mtime));x.setRequestHeader('X-Exp',exp);
+  x.upload.onprogress=e=>{if(e.lengthComputable)onProg(e.loaded,false)};x.upload.onload=()=>onProg(null,true);
+  x.onload=()=>{let j=null;try{j=JSON.parse(x.responseText)}catch(e){}j?res(j):rej(new Error(x.responseText||('HTTP '+x.status)))};
+  x.onerror=()=>rej(Object.assign(new Error('전송 중 연결이 끊겼습니다'),{net:true}));x.send(body)})}
+function upPaint(U){if(U._raf||U.closed)return;U._raf=requestAnimationFrame(()=>{U._raf=0;if(U.closed)return;
+  const done=U.jobs.filter(j=>j.state==='done').length, sent=U.jobs.reduce((a,j)=>a+(j.state==='done'?j.size:Math.min(j.loaded,j.size)*0.95),0);
+  const pct=U.total?Math.min(100,Math.floor(sent/U.total*100)):100, el=(performance.now()-U.t0)/1000, raw=U.jobs.reduce((a,j)=>a+Math.min(j.loaded,j.size),0);
+  const speed=el>0.5?raw/el:0, eta=speed>0&&raw<U.total?Math.ceil((U.total-raw)/speed):0;
+  const act=U.jobs.filter(j=>j.state==='send'||j.state==='index').map(j=>`<div class="ln"><span class="st sk">${j.state==='send'?Math.floor(j.loaded/Math.max(j.size,1)*100)+'% 전송':'색인 중'}</span><span>${esc(j.rel)} (${fmtMB(j.size)})</span></div>`).join('');
+  const t=$('#toast');t.classList.add('on');clearTimeout(t._h);
+  t.innerHTML=`<div class="up-head"><b>자료 추가 중 ${pct}%</b><span>${done}/${U.jobs.length}개 파일 · ${fmtMB(Math.min(raw,U.total))} / ${fmtMB(U.total)}${speed?` · ${fmtMB(speed)}/s`:''}${eta?` · 약 ${eta}초 남음`:''}</span></div>
+    <div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
+    ${act}${U.log.slice(-8).map(([s,m,c])=>`<div class="ln"><span class="st ${c}">${esc(s)}</span><span>${esc(m)}</span></div>`).join('')}`})}
+async function upload(pairs){const exp=$('#sel-exp').value;if(!pairs.length)return;
+  const U={jobs:[],log:[],total:0,t0:performance.now(),_raf:0};let ok=0;const skipped=[];
+  for(const [f,rel] of pairs){const nm=rel.split('/').pop(),ext=(nm.match(/\.[^.]+$/)||[''])[0].toLowerCase();
+    if(nm.startsWith('~$')||nm.startsWith('.')){skipped.push(['건너뜀',rel+' — 임시·숨김 파일','sk']);continue}
+    if(!UP_EXT.includes(ext)){skipped.push(['미지원',rel+' — '+(UP_WHY[ext]||'엑셀(.xlsx)·PPT(.pptx)·PDF만 추가할 수 있습니다'),'no']);continue}
+    if(f.size>UP_MAX){skipped.push(['미지원',rel+' — 파일이 너무 큽니다(최대 300 MB)','no']);continue}
+    U.jobs.push({f,rel,size:f.size,loaded:0,state:'wait'});U.total+=f.size}
+  U.log.push(...skipped);
+  let next=0;
+  async function worker(){while(next<U.jobs.length){const j=U.jobs[next++];j.state='send';upPaint(U);
+    const mt=Math.floor((j.f.lastModified||Date.now())/1000), prog=(n,fin)=>{if(fin){j.loaded=j.size;j.state='index'}else j.loaded=n;upPaint(U)};
+    try{let r;
+      try{r=await xhrUpload(j.f,j.rel,mt,exp,prog)}
+      catch(e){if(!e.net)throw e;j.loaded=0;   /* 파일 스트리밍이 실패하면(클라우드 전용 파일 등) 한 번 메모리로 읽어 다시 보낸다 */
+        let buf;try{buf=await j.f.arrayBuffer()}catch(e2){throw new Error('파일을 읽을 수 없습니다(OneDrive 등 클라우드 전용 파일이면 먼저 내려받아 주세요)')}
+        r=await xhrUpload(buf,j.rel,mt,exp,prog)}
       const good=['추가됨','이름 바꿔 추가됨','이미 있음'].includes(r.status);if(good)ok++;
-      log.push([r.status,r.file+(r.message?' — '+r.message:''),good?'ok':r.status==='건너뜀'?'sk':'no'])}
-    catch(e){log.push(['실패',rel+' — '+(e.message||e),'no'])}}
-  toast([['완료',`${pairs.length}개 중 ${ok}개 색인 완료`,'ok'],...log.slice(-14)]);
+      U.log.push([r.status||'실패',(r.file||j.rel)+(r.message?' — '+r.message:r.error?' — '+r.error:''),good?'ok':r.status==='건너뜀'?'sk':'no'])}
+    catch(e){U.log.push(['실패',j.rel+' — '+(e.message||e),'no'])}
+    j.state='done';upPaint(U)}}
+  if(U.jobs.length){upPaint(U);await Promise.all(Array.from({length:Math.min(UP_PAR,U.jobs.length)},worker))}
+  U.closed=true;if(U._raf)cancelAnimationFrame(U._raf);   /* 남은 진행률 그리기가 완료 메시지를 덮어쓰지 않게 */
+  const el=((performance.now()-U.t0)/1000).toFixed(1);
+  toast([['완료',`${U.jobs.length+skipped.length}개 중 ${ok}개 색인 완료 · ${fmtMB(U.total)} · ${el}초`,'ok'],...U.log.slice(-14)]);
   await loadState();
-  if(ok>0){switchView('library');await recent()}}
+  if(ok>0){if(VIEW==='calendar')calRender();else{switchView('library');await recent()}}}
 let dragN=0;
 addEventListener('dragenter',e=>{if(!STATE.readonly&&[...e.dataTransfer.types].includes('Files')){dragN++;$('#drop').classList.add('on');
   const s=$('#sel-exp');$('#drop-exp').textContent='연결 프로젝트: '+(s.selectedOptions[0]?s.selectedOptions[0].text:'공통/미분류')}});

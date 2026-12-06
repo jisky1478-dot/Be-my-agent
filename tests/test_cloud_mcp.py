@@ -279,7 +279,7 @@ def test_period_content_synthesis_and_whatif_apis(preloaded_home):
         assert code == 200 and ans["mode"] == "text"
         assert ans["interp"]["tool"] == "brief_schedule"
         assert ans["interp"]["args"].get("include_content") is True
-        assert "구간 내 문서" in ans["plain"] and len(ans["citations"]) >= 3
+        assert "날짜별 흐름과 문서 요지" in ans["plain"] and len(ans["citations"]) >= 3
 
         # 3) 영향 추적 및 가정 시뮬레이션 API (/api/whatif)
         code, _, body = http_req(base + "/api/whatif?action=where&row=m2")
