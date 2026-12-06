@@ -52,6 +52,18 @@ def upload(base: str, name: str, data: bytes, exp: str = "") -> dict:
         return json.loads(r.read().decode("utf-8"))
 
 
+def fresh_copy(src: Path, tag: str) -> bytes:
+    """같은 PPT라도 바이트가 같으면 캐시가 쓰인다 → zip 주석만 바꾼 사본으로 '처음 보는 파일' 변환을 시험한다."""
+    import io
+    import zipfile
+    out = io.BytesIO()
+    with zipfile.ZipFile(src) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for it in zin.infolist():
+            zout.writestr(it, zin.read(it.filename))
+        zout.comment = f"labtrace-ci {tag} {time.time()}".encode()
+    return out.getvalue()
+
+
 def ppt_preview(base: str, file_id: int, wait_s: int = 240) -> str:
     """원본 모양 변환이 끝날 때까지(최대 wait_s) 미리 보기를 다시 요청한다."""
     t0 = time.time()
@@ -109,10 +121,12 @@ def run_url(base: str, expect: str) -> None:
     per = get_json(base + "/api/period?from=2026-11-01&to=2026-12-31")
     check("날짜별 흐름과 문서 요지" in per["plain"], "구간 정리 API")
     up = upload(base, "CI_한글_업로드_20261205.pptx",
-                (FX / "folder_sample" / "랩미팅" / "261201_랩미팅_연구자1.pptx").read_bytes())
+                fresh_copy(FX / "folder_sample" / "랩미팅" / "261201_랩미팅_연구자1.pptx", "url"))
     check(up.get("status") in ("추가됨", "이미 있음"), "컨테이너에 한글 이름 PPT 업로드", json.dumps(up, ensure_ascii=False))
     if up.get("file_id"):
+        t0 = time.time()
         check_render(base, ppt_preview(base, up["file_id"]), expect)
+        print(f"   (처음 보는 파일의 실행 중 변환·미리 보기 {time.time() - t0:.1f}초)")
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
     req = urllib.request.Request(base + "/mcp", data=body, method="POST",
                                  headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
