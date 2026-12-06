@@ -46,6 +46,24 @@ def ping(port: int, timeout=0.6) -> dict | None:
         return None
 
 
+def stop_server(port: int, wait=6.0) -> bool:
+    """이 PC에서 켜져 있는 labtrace에 종료를 요청하고, 꺼질 때까지 기다린다."""
+    import time
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", data=b"", method="POST",
+                                     headers={"X-Labtrace": "1"})
+        _OPENER.open(req, timeout=2).read()
+    except Exception:
+        pass
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        if not ping(port, timeout=0.3):
+            time.sleep(0.3)  # 포트가 완전히 풀릴 시간
+            return True
+        time.sleep(0.15)
+    return False
+
+
 def _browser_candidates():
     pf = [os.environ.get(k) for k in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA")]
     rel = [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"]
@@ -95,23 +113,36 @@ def run_app(home_path: Path, port: int | None = None, window=True) -> int:
         sys.stdout = sys.stderr = log
     try:
         ports = [port] if port else list(PORTS)
+        from .web import CODE_ROOT, __version__
         for p in ports:
-            if ping(p):
+            info = ping(p)
+            if not info:
+                continue
+            if info.get("version") == __version__ and info.get("root") == CODE_ROOT:
                 if window:
                     open_window(f"http://127.0.0.1:{p}/")
                 print(f"이미 켜져 있음: http://127.0.0.1:{p}/")
                 return 0
+            # 다른 버전(또는 다른 폴더의 labtrace)이 켜져 있음 → 끄고 새 버전으로 다시 켠다
+            print(f"예전 labtrace(v{info.get('version')}, {info.get('root', '위치 모름')})를 끄고 v{__version__}로 다시 켭니다.")
+            if not stop_server(p):
+                raise OSError(f"예전 labtrace(포트 {p})를 끄지 못했습니다. 그 창의 ⏻ 버튼으로 끄거나 PC를 다시 시작한 뒤 실행하세요.")
         from http.server import HTTPServer
         from .db import Home
         from . import web
         web.H.home = Home(home_path)
+        import time
         srv, used = None, None
-        for p in ports:
-            try:
-                srv, used = HTTPServer(("127.0.0.1", p), web.H), p
+        for attempt in range(12):  # 방금 끈 예전 서버가 포트를 놓을 때까지 잠시 재시도
+            for p in ports:
+                try:
+                    srv, used = HTTPServer(("127.0.0.1", p), web.H), p
+                    break
+                except OSError:
+                    continue
+            if srv is not None:
                 break
-            except OSError:
-                continue
+            time.sleep(0.25)
         if srv is None:
             raise OSError(f"사용할 수 있는 포트가 없습니다({ports[0]}~{ports[-1]}).")
         url = f"http://127.0.0.1:{used}/"

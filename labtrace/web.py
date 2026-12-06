@@ -13,7 +13,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from . import brief as brief_mod, design as design_mod, experiments, folder_index, impact, locate, schedule, search, versions
 from .rawstore import verify_raw
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
+CODE_ROOT = str(Path(__file__).resolve().parent)
 
 CSS = """body{font-family:'Malgun Gothic',sans-serif;max-width:1100px;margin:1.5em auto;padding:0 1em;color:#222}
 table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.3em .5em;font-size:.9em;vertical-align:top}
@@ -207,7 +208,7 @@ class H(BaseHTTPRequestHandler):
     def _api_get(self, path, q):
         from . import app, preview
         if path == "/api/ping":
-            return self._json({"app": "labtrace", "version": __version__})
+            return self._json({"app": "labtrace", "version": __version__, "root": CODE_ROOT})
         if path == "/api/state":
             return self._json(app.state(self.home))
         if path == "/api/ask":
@@ -268,6 +269,7 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")  # 새 버전 설치 후 예전 화면이 남지 않게
         self.end_headers()
         self.wfile.write(data)
 

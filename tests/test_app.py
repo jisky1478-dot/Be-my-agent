@@ -312,3 +312,40 @@ def test_toast_has_close_button_and_keeps_failures():
     from labtrace.app import APP_HTML
     assert 'id="toast-x"' in APP_HTML and "closeToast" in APP_HTML and "Escape" in APP_HTML
     assert "!lines.some(l=>l[2]==='no')" in APP_HTML   # 실패가 있으면 자동으로 닫지 않음
+
+
+def test_run_app_replaces_old_version(tmp_path, monkeypatch):
+    """예전 버전이 켜져 있으면 창만 여는 대신, 끄고 새 버전으로 다시 켠다(설치 후 옛 화면이 뜨던 문제)."""
+    from labtrace import launcher, web
+    from labtrace.db import Home
+    monkeypatch.setenv("LABTRACE_NO_WINDOW", "1")
+
+    class Old(web.H):
+        def _api_get(self, path, q):
+            if path == "/api/ping":
+                return self._json({"app": "labtrace", "version": "0.6.0"})
+            return super()._api_get(path, q)
+
+    Old.home = Home(tmp_path / "old")
+    import socket
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    old = HTTPServer(("127.0.0.1", port), Old)
+    def old_main():  # 실제 예전 버전처럼: 종료 요청을 받으면 소켓을 닫고 끝남
+        old.serve_forever()
+        old.server_close()
+    to = threading.Thread(target=old_main, daemon=True)
+    to.start()
+    assert launcher.ping(port)["version"] == "0.6.0"
+    t = threading.Thread(target=launcher.run_app, args=(tmp_path / "h", port, False), daemon=True)
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        t.start()
+        for _ in range(100):
+            info = launcher.ping(port)
+            if info and info.get("version") == web.__version__:
+                break
+            time.sleep(0.05)
+    info = launcher.ping(port)
+    assert info["version"] == web.__version__ and info["root"] == web.CODE_ROOT
+    assert not to.is_alive()
+    req(f"http://127.0.0.1:{port}/api/shutdown", b"", {"X-Labtrace": "1"}, "POST")
+    t.join(5)

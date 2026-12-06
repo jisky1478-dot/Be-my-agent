@@ -1,5 +1,13 @@
 # 검증 기록
 
+## v0.7.1 — 설치 후 예전 화면이 뜨던 문제 (2026-12-06 사용자 보고)
+**증상**: 새로 내려받아 설치했는데 PDF 검색·알림창 ✕ 버튼이 보이지 않음.
+**원인**: 실행기가 "이미 켜져 있으면 창만 연다"로 되어 있어, 백그라운드에 남아 있던 v0.6 서버의 화면을 열었음(GitHub의 코드는 최신이었음을 확인). [Inference: 사용자 PC에서 직접 확인하지는 못함]
+**수정**: 켜져 있는 서버의 버전·설치 위치를 비교해 다르면 종료 요청 후 새 버전으로 다시 켬. HTML 응답에 `Cache-Control: no-store`. 화면 아래에 버전 표시.
+**시험**: 가짜 v0.6 서버를 띄운 뒤 실행 → 예전 서버 종료, 같은 포트에 v0.7.1이 뜸(`test_run_app_replaces_old_version`). 전체 136 passed, 1 skipped.
+
+---
+
 ## v0.7 — PDF 읽기·찾기 (2026-12-06)
 명령: `python -m pytest -q` → **134 passed, 1 skipped**(v0.7 10개 추가, `tests/test_pdf.py`). 합성 PDF 4개(`scripts/make_pdf_samples.py`, LibreOffice로 생성).
 

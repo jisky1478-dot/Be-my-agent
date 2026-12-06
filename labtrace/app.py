@@ -158,6 +158,7 @@ def state(home) -> dict:
     st = load_settings(home)["llm"]
     return {"exps": [{"id": e["id"], "title": e["title"]} for e in experiments.list_experiments(home)],
             "stats": library.stats(home),
+            "version": __import__("labtrace.web", fromlist=["__version__"]).__version__,
             "mode": f"로컬 LLM 보조({st['model']})" if st.get("enabled") and st.get("model") else "규칙 기반"}
 
 
@@ -314,7 +315,7 @@ function mark(s,q){let h=esc(s);(q||'').split(/\s+/).filter(t=>t.length>0).sort(
 async function api(path,opt){const r=await fetch(path,opt);if(!r.ok)throw new Error(await r.text());return r.json()}
 async function loadState(){STATE=await api('/api/state');const s=STATE.stats;
   $('#f-stats').textContent=`자료함 파일 ${s.indexed}개`+(s.last?` · 마지막 추가 ${s.last.slice(0,16).replace('T',' ')}`:'');
-  $('#f-mode').textContent='해석: '+STATE.mode;
+  $('#f-mode').textContent='해석: '+STATE.mode+' · 버전 v'+STATE.version;
   const opts='<option value="">연결 안 함(미분류)</option>'+STATE.exps.map(e=>`<option value="${esc(e.id)}">${esc(e.title)}</option>`).join('');
   $('#sel-exp').innerHTML=opts;
   const c=$('#chips');c.querySelectorAll('.chip').forEach(x=>x.remove());
