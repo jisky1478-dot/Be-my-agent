@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from . import brief as brief_mod, design as design_mod, experiments, folder_index, impact, locate, schedule, search, versions
 from .rawstore import verify_raw
 
-__version__ = "0.7.2"
+__version__ = "0.8.0"
 CODE_ROOT = str(Path(__file__).resolve().parent)
 
 CSS = """body{font-family:'Malgun Gothic',sans-serif;max-width:1100px;margin:1.5em auto;padding:0 1em;color:#222}
@@ -78,17 +78,20 @@ def search_page(home, q):
     return page(f"자료 찾기: {q}", "".join(b) + "</table>")
 
 
-def brief_page(home, q):
+def brief_page(home, q, save_files: bool = True):
     on = versions.today()
     if q.get("week"):
         st, en = brief_mod.week_range(on, q["week"])
         b = brief_mod.schedule_brief(home, st, en, on)
     else:
         b = brief_mod.experiment_brief(home, q["exp"], on)
-    f = brief_mod.save(home, b)
+    saved_note = "메모리 계산(읽기 전용)"
+    if save_files:
+        f = brief_mod.save(home, b)
+        saved_note = f"저장: <code>{escape(f['md'])}</code>"
     html = brief_mod.md_to_html(b["markdown"], "정리")
     body = html[html.index("<body>") + 6:html.index("</body>")]
-    return page("즉시 정리", f"<p>소요 {b['elapsed_ms']} ms · 저장: <code>{escape(f['md'])}</code></p>"
+    return page("즉시 정리", f"<p>소요 {b['elapsed_ms']} ms · {saved_note}</p>"
                 f"<h3>복사용 텍스트</h3><textarea rows='14' style='width:100%'>{escape(b['markdown'])}</textarea>{body}")
 
 
@@ -165,11 +168,13 @@ def version_detail(home, vid):
 CHAT: list = []  # (질문, 답) — 서버 실행 동안 메모리에만
 
 
-def agent_page(home):
-    from .agent import Agent, load_settings
+def agent_page(home, remote: bool = False):
+    from .agent import load_settings
     st = load_settings(home)["llm"]
-    mode = f"로컬 LLM 보조: {escape(st['model'])} @ {escape(st['url'])}" if st.get("enabled") and st.get("model") else "규칙 기반(언어모델 없음)"
-    b = [f"<p>모든 처리는 <b>이 PC 안에서만</b> 합니다. 모드: {mode}. 예시는 '도움말'.</p>",
+    kind = "원격 LLM" if st.get("allow_remote") else "로컬 LLM"
+    mode = f"{kind} 보조: {escape(st['model'])} @ {escape(st['url'])}" if st.get("enabled") and st.get("model") else "규칙 기반(언어모델 없음)"
+    where_note = "데모 서버 모드" if remote else "<b>이 PC 안에서만</b> 처리"
+    b = [f"<p>{where_note} · 모드: {mode}. 예시는 '도움말'.</p>",
          "<form method='post' action='/ask'><input name='q' size='70' autofocus placeholder='예: m2 어디 있었지? / 쿠키 실험 정리해줘 / 이번 주 일정'> "
          "<button>묻기</button></form>"]
     if not experiments.list_experiments(home) and not folder_index.list_sources(home):
@@ -182,21 +187,43 @@ def agent_page(home):
 
 class H(BaseHTTPRequestHandler):
     home = None
+    remote = False
+    readonly_web = False
+    mcp_server = None
+    api_key = None
     MAX_UPLOAD = 300 * 1024 * 1024
 
-    # --- 보안: 이 PC의 브라우저 탭에서 온 요청만 받는다(다른 웹사이트·DNS 리바인딩 차단)
+    def _get_mcp(self):
+        if self.mcp_server is not None:
+            return self.mcp_server
+        from .mcp_server import Server
+        return Server(self.home)
+
+    def _send_mcp(self, body: bytes = b""):
+        from .mcp_server import handle_http_mcp
+        code, hdrs, data = handle_http_mcp(self._get_mcp(), self.command, self.headers, body, api_key=self.api_key)
+        self.send_response(code)
+        for k, v in hdrs.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if data:
+            self.wfile.write(data)
+
+    # --- 보안: 로컬 기본 모드에서는 이 PC의 브라우저 탭에서 온 요청만 받는다(DNS 리바인딩·CSRF 차단)
     def _origins(self):
         port = self.server.server_address[1]
         return {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     def _guard(self, post=False) -> bool:
-        if self.headers.get("Host", "") not in self._origins():
-            self._send("허용되지 않은 주소", "text/plain; charset=utf-8", 403)
-            return False
-        origin = self.headers.get("Origin")
-        if post and origin and urllib.parse.urlparse(origin).netloc not in self._origins():
-            self._send("다른 사이트에서 온 요청은 받지 않습니다", "text/plain; charset=utf-8", 403)
-            return False
+        if not self.remote:
+            if self.headers.get("Host", "") not in self._origins():
+                self._send("허용되지 않은 주소", "text/plain; charset=utf-8", 403)
+                return False
+            origin = self.headers.get("Origin")
+            if post and origin and urllib.parse.urlparse(origin).netloc not in self._origins():
+                self._send("다른 사이트에서 온 요청은 받지 않습니다", "text/plain; charset=utf-8", 403)
+                return False
         if post and self.path.startswith("/api/") and self.headers.get("X-Labtrace") != "1":
             self._send("잘못된 요청", "text/plain; charset=utf-8", 403)
             return False
@@ -210,7 +237,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/ping":
             return self._json({"app": "labtrace", "version": __version__, "root": CODE_ROOT})
         if path == "/api/state":
-            return self._json(app.state(self.home))
+            return self._json(app.state(self.home, remote=bool(self.remote), readonly=bool(self.readonly_web)))
         if path == "/api/ask":
             return self._json(app.ask(self.home, q.get("q", "")))
         if path == "/api/preview":
@@ -237,6 +264,10 @@ class H(BaseHTTPRequestHandler):
         from . import app, library
         n = int(self.headers.get("Content-Length", 0) or 0)
         if path == "/api/upload":
+            if self.readonly_web:
+                if n > 0:
+                    self.rfile.read(min(n, 65536))
+                return self._json({"status": "미지원", "file": "", "message": "데모 읽기 전용 모드에서는 자료 추가가 비활성화되어 있습니다"}, 403)
             if n > self.MAX_UPLOAD:
                 return self._json({"status": "미지원", "file": "", "message": "파일이 너무 큽니다"}, 413)
             data = self.rfile.read(n)
@@ -248,6 +279,8 @@ class H(BaseHTTPRequestHandler):
                 r = {"status": "미지원", "file": rel, "message": str(e)}
             return self._json(r)
         body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+        if self.remote and path in ("/api/open", "/api/open-library", "/api/shutdown"):
+            return self._json({"ok": False, "error": "원격 서버 모드에서는 지원하지 않는 기능입니다"}, 403)
         if path == "/api/open":
             rec = library.file_record(self.home, int(body["id"]))
             if not rec or not Path(rec["full"]).exists():
@@ -273,10 +306,39 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_OPTIONS(self):
+        upath = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
+        if upath == "/mcp" or (self.remote and upath == "/"):
+            return self._send_mcp(b"")
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_DELETE(self):
+        upath = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
+        if upath == "/mcp" or (self.remote and upath == "/"):
+            return self._send_mcp(b"")
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        upath = u.path.rstrip("/") or "/"
+        if upath in ("/health", "/healthz", "/readyz"):
+            from . import library
+            return self._json({
+                "status": "ok",
+                "app": "labtrace",
+                "version": __version__,
+                "remote": bool(self.remote),
+                "experiments": [e["id"] for e in experiments.list_experiments(self.home)],
+                "indexed_files": library.stats(self.home)["indexed"],
+            })
+        if upath == "/mcp":
+            return self._send_mcp(b"")
         if not self._guard():
             return
-        u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         try:
             if u.path.startswith("/api/"):
@@ -285,7 +347,7 @@ class H(BaseHTTPRequestHandler):
                 from .app import APP_HTML
                 return self._send(APP_HTML)
             if u.path == "/agent":
-                return self._send(agent_page(self.home))
+                return self._send(agent_page(self.home, remote=bool(self.remote)))
             if u.path == "/overview":
                 return self._send(overview(self.home))
             if u.path.startswith("/exp/"):
@@ -293,7 +355,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/search":
                 return self._send(search_page(self.home, q.get("q", "")))
             if u.path == "/brief":
-                return self._send(brief_page(self.home, q))
+                return self._send(brief_page(self.home, q, save_files=not self.readonly_web))
             if u.path == "/where":
                 return self._send(where_page(self.home, q))
             if u.path == "/sources":
@@ -319,6 +381,12 @@ class H(BaseHTTPRequestHandler):
         self._send("없음", code=404)
 
     def do_POST(self):
+        upath = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
+        ctype = (self.headers.get("Content-Type") or "").lower()
+        if upath == "/mcp" or (self.remote and upath == "/" and "application/json" in ctype):
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            body = self.rfile.read(n) if n > 0 else b""
+            return self._send_mcp(body)
         if not self._guard(post=True):
             return
         if self.path.startswith("/api/"):
@@ -328,12 +396,19 @@ class H(BaseHTTPRequestHandler):
                 return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
         n = int(self.headers.get("Content-Length", 0))
         form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode("utf-8")))
+        if self.readonly_web and self.path in ("/approve", "/rescan", "/notify"):
+            return self._send(page("읽기 전용 모드", "<p class='bad'>데모 읽기 전용 모드에서는 상태를 변경할 수 없습니다.</p>"), code=403)
         try:
             if self.path == "/ask":
                 from .agent import Agent
                 q = form.get("q", "").strip()
                 if q:
-                    CHAT.append((q, Agent(self.home).ask(q).render()))
+                    settings = None
+                    if self.readonly_web:
+                        from .agent import load_settings
+                        settings = load_settings(self.home)
+                        settings["log_questions"] = False
+                    CHAT.append((q, Agent(self.home, settings=settings).ask(q).render()))
                 self.send_response(303)
                 self.send_header("Location", "/agent")
                 self.end_headers()
@@ -356,6 +431,38 @@ class H(BaseHTTPRequestHandler):
 
     def log_message(self, *a):
         pass
+
+
+def make_cloud_handler(home, readonly_web: bool = True, allow_exps=None,
+                       include_unlinked: bool = False, api_key: str | None = None):
+    """원격·컨테이너 배포용 HTTP 핸들러 서브클래스를 생성한다(기본 H 클래스 전역 상태를 오염시키지 않음)."""
+    from .mcp_server import Server
+    srv_mcp = Server(home, allow_exps, include_unlinked)
+    return type("CloudH", (H,), {
+        "home": home,
+        "remote": True,
+        "readonly_web": readonly_web,
+        "mcp_server": srv_mcp,
+        "api_key": api_key,
+    })
+
+
+def serve_cloud(home, host: str = "0.0.0.0", port: int = 8000, readonly_web: bool = True,
+                allow_exps=None, include_unlinked: bool = False, api_key: str | None = None):
+    """Be My Agent 빌더·클라우드 배포용 통합 서버(Streamable HTTP MCP `/mcp` + 웹 탐색기 `/` + `/health`)."""
+    from http.server import ThreadingHTTPServer
+    handler = make_cloud_handler(home, readonly_web=readonly_web, allow_exps=allow_exps,
+                                 include_unlinked=include_unlinked, api_key=api_key)
+    srv = ThreadingHTTPServer((host, port), handler)
+    mode = "읽기 전용" if readonly_web else "쓰기 허용"
+    print(f"labtrace 배포 서버 시작: http://{host}:{port}/  |  MCP: http://{host}:{port}/mcp  |  웹: {mode}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
 
 
 def serve(home, port=8765, open_browser=False):

@@ -153,13 +153,16 @@ def recent_items(home, limit=30) -> list[dict]:
     return out
 
 
-def state(home) -> dict:
+def state(home, remote: bool = False, readonly: bool = False) -> dict:
     from .agent import load_settings
     st = load_settings(home)["llm"]
+    kind = "원격 LLM" if st.get("allow_remote") else "로컬 LLM"
     return {"exps": [{"id": e["id"], "title": e["title"]} for e in experiments.list_experiments(home)],
             "stats": library.stats(home),
             "version": __import__("labtrace.web", fromlist=["__version__"]).__version__,
-            "mode": f"로컬 LLM 보조({st['model']})" if st.get("enabled") and st.get("model") else "규칙 기반"}
+            "remote": remote,
+            "readonly": readonly,
+            "mode": f"{kind} 보조({st['model']})" if st.get("enabled") and st.get("model") else "규칙 기반"}
 
 
 def open_path(path: str, reveal: bool = False):
@@ -314,6 +317,8 @@ function mark(s,q){let h=esc(s);(q||'').split(/\s+/).filter(t=>t.length>0).sort(
   h=h.replace(new RegExp(esc(t).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi'),m=>'<mark>'+m+'</mark>')});return h}
 async function api(path,opt){const r=await fetch(path,opt);if(!r.ok)throw new Error(await r.text());return r.json()}
 async function loadState(){STATE=await api('/api/state');const s=STATE.stats;
+  if(STATE.remote){$('#b-quit').hidden=true;$('#f-lib').hidden=true}
+  if(STATE.readonly){$('#b-add').hidden=true;document.querySelector('footer .lock').textContent='☁ 데모 서버 모드 (읽기 전용 · 결정적 재현)'}
   $('#f-stats').textContent=`자료함 파일 ${s.indexed}개`+(s.last?` · 마지막 추가 ${s.last.slice(0,16).replace('T',' ')}`:'');
   $('#f-mode').textContent='해석: '+STATE.mode+' · 버전 v'+STATE.version;
   const opts='<option value="">연결 안 함(미분류)</option>'+STATE.exps.map(e=>`<option value="${esc(e.id)}">${esc(e.title)}</option>`).join('');
@@ -344,7 +349,7 @@ async function pick(i,extra){SEL=i;document.querySelectorAll('.item').forEach(li
   const li=document.querySelector(`.item[data-i="${i}"]`);if(li)li.scrollIntoView({block:'nearest'});
   const x=ITEMS[i];if(!x)return;$('#pv-head').innerHTML=`<div><div class="t">${esc(x.title)}</div><div class="s">불러오는 중…</div></div>`;
   $('#pv-body').innerHTML='';const p=await api('/api/preview?'+x.pv+(extra||''));showPreview(p,x)}
-function showPreview(p,x){const acts=(p.actions||[]).includes('open')?`<div class="acts"><button class="btn" id="a-open">원본 열기</button><button class="btn" id="a-rev">폴더에서 보기</button></div>`:'';
+function showPreview(p,x){const acts=(!STATE.remote&&(p.actions||[]).includes('open'))?`<div class="acts"><button class="btn" id="a-open">원본 열기</button><button class="btn" id="a-rev">폴더에서 보기</button></div>`:'';
   $('#pv-head').innerHTML=`<div><div class="t">${esc(p.title)}</div><div class="s">${esc(p.sub||'')}</div></div>${acts}`;
   $('#pv-body').innerHTML=p.html;
   if(acts){$('#a-open').onclick=()=>openFile(p.file_id,false);$('#a-rev').onclick=()=>openFile(p.file_id,true)}

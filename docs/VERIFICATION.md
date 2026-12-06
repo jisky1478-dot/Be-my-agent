@@ -1,5 +1,20 @@
 # 검증 기록
 
+## v0.8 — Be My Agent 빌더 연동 · Streamable HTTP MCP · 데모 프리로드 (2026-12-06)
+명령: `LABTRACE_MCP_PYTHON=<venv>/bin/python pytest -q` → 전체 통과(`tests/test_cloud_mcp.py` 6개 추가 + 공식 MCP Python SDK 2.3.0 `stdio`·`Streamable HTTP` 양방향 상호운용 포함).
+
+| 시험 | 기대값 | 관측값 | 결과 |
+|---|---|---|---|
+| 프리로드(`ensure_demo`) | 빈 홈에서 `cookie`(v1 승인·v2 초안) + `gel`(g1 승인) + 엑셀·PPT·PDF 색인 구축, 재호출 시 `created=False`(멱등), `verify` 통과 | 같음 | 통과 |
+| 기준일 고정 | `LABTRACE_NOW` 미지정 시 `2026-12-07T10:00:00` 기본 고정 → 심사 기간(12/15~12/18) 재실행 시에도 동일 주간 일정 반환 | 같음 | 통과 |
+| MCP Streamable HTTP | `POST /mcp` 요청 200 JSON, 알림(`notifications/initialized`) 202 빈 본문, `GET /mcp`(`Accept: text/event-stream`) 405, `DELETE` 200, `OPTIONS` 204 CORS, 파싱 오류 400 `-32700` | 같음 | 통과 |
+| 공식 SDK 상호운용 | MCP Python SDK 2.3.0 `streamable_http_client`로 `2025-11-25` `initialize` + 도구 6개 호출 및 `2026-07-28` `server/discover` 모두 통과 | 같음 | 통과 |
+| API 키 인증 | `LABTRACE_API_KEY` 설정 시 무인증·오류 키 401, `x-api-key` 및 `Authorization: Bearer` 200, `/health` 프로브 200 | 같음 | 통과 |
+| 원격 읽기 전용 보호 | 외부 `Host` 헤더 허용, `/api/shutdown`·`/api/open`·`/api/upload`·`/approve` 모두 403 차단, 기본 로컬 `web.H` 비오염 | 같음 | 통과 |
+| 동시성·재현성 | 8개 워커 스레드에서 동시 24회 MCP 도구 호출 시 SQLite 오류 0건 및 결과 텍스트 100% 일치 | 같음 | 통과 |
+
+---
+
 ## v0.7.2 — 시작·자료 추가 속도 (2026-12-06 사용자 질문: "추가하거나 다시 시작할 때 로딩이 오래 걸림")
 **측정(Linux, 이 개발 환경)**: 질문 하나 5~30 ms(데모) / 1,800여 조각에서 '이수율' 143 ms. 시작 화면 3 ms. 모듈 불러오기 각 0.13~0.16 s. 300쪽 PDF(1.85 MB) 추가 3.9 s. 작은 파일 300개 추가: 수정 전 6.0 s(파일이 늘수록 1개당 10→24 ms로 증가) → 수정 후 3.5 s(9→13 ms로 거의 일정).
 **원인 판단**:

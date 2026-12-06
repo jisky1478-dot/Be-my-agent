@@ -1,4 +1,9 @@
-# labtrace — 연구자 PC 안에서만 동작하는 연구 자료 에이전트 (v0.7, 로컬 단일 사용자)
+# labtrace — 연구 자료 추적 에이전트 & MCP 서버 (v0.8, 로컬 PC · Be My Agent 빌더 호환)
+
+> **2026 비 마이 에이전트(Be My Agent) 공모전 배포 모드(v0.8)**: 원격 **MCP Streamable HTTP (`/mcp`)** + **합성 데모 데이터 자동 프리로드(`--preload-demo`)** + 빌더 `Git 소스 빌드`용 [`Dockerfile`](Dockerfile)(포트 `8000`)을 지원합니다. 빌더 에디터 연결·시스템 프롬프트·기획서 재현 시나리오는 [`docs/COMPETITION_GUIDE.md`](docs/COMPETITION_GUIDE.md)를 참고하세요.
+> ```bash
+> python -m labtrace --home labhome_cloud cloud-serve --host 0.0.0.0 --port 8000 --preload-demo
+> ```
 
 ## 왜 만드는가 (정체성)
 연구자는 다음 세 순간에 시간을 가장 많이 잃습니다. labtrace는 이 세 순간을 줄이는 것을 목표로 합니다.

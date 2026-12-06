@@ -232,8 +232,12 @@ class LocalOnlyError(ValueError):
     pass
 
 
-def check_local_url(url: str) -> str:
+def check_local_url(url: str, allow_remote: bool = False) -> str:
     u = urlparse(url)
+    if allow_remote:
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise LocalOnlyError(f"올바른 HTTP(S) 주소가 아닙니다: {url}")
+        return url.rstrip("/")
     if u.scheme not in ("http", "https") or (u.hostname or "").lower() not in LOCAL_HOSTS:
         raise LocalOnlyError(f"로컬 주소만 허용합니다(localhost/127.0.0.1/::1). 거부: {url}")
     return url.rstrip("/")
@@ -242,36 +246,41 @@ def check_local_url(url: str) -> str:
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 시스템 프록시 무시: 로컬 직접 연결만
 
 
-def _post(url, payload, timeout):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"}, method="POST")
-    with _OPENER.open(req, timeout=timeout) as r:
+def _post(url, payload, timeout, api_key: str | None = None, allow_remote: bool = False):
+    hdrs = {"Content-Type": "application/json"}
+    if api_key:
+        hdrs["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST")
+    opener = urllib.request.build_opener() if allow_remote else _OPENER
+    with opener.open(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
 class LocalLLM:
-    """kind='ollama' → POST {url}/api/chat ; kind='openai' → POST {url}/v1/chat/completions (LM Studio·llama.cpp 등)."""
+    """kind='ollama' → POST {url}/api/chat ; kind='openai' → POST {url}/v1/chat/completions (LM Studio·llama.cpp·외부 호환 API)."""
 
-    def __init__(self, url, model, kind="ollama", timeout=120):
-        self.url = check_local_url(url)
-        self.model, self.kind, self.timeout = model, kind, timeout
+    def __init__(self, url, model, kind="ollama", timeout=120, api_key: str | None = None, allow_remote: bool = False):
+        self.allow_remote = allow_remote
+        self.url = check_local_url(url, allow_remote=allow_remote)
+        self.model, self.kind, self.timeout, self.api_key = model, kind, timeout, api_key
 
     def route(self, question: str, vb: Vocab) -> Intent | None:
         tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                     "parameters": t["inputSchema"]}} for t in TOOLS]
         exps = "; ".join(f"{e['id']}={e['title']}" for e in vb.exps)
         sample = ", ".join(sorted(vb.rows)[:15])
-        system = ("너는 연구자 PC의 자료 도우미에서 '도구 선택'만 담당한다. 질문에 맞는 도구 하나를 골라 호출하라. "
+        system = ("너는 연구 자료 도우미에서 '도구 선택'만 담당한다. 질문에 맞는 도구 하나를 골라 호출하라. "
                   "답을 직접 쓰거나 수치를 만들지 마라. 실험: " + exps + f". 측정 ID 예: {sample}. "
                   f"오늘: {today().isoformat()}.")
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": question}]
         if self.kind == "ollama":
             data = _post(self.url + "/api/chat", {"model": self.model, "messages": msgs, "tools": tools, "stream": False},
-                         self.timeout)
+                         self.timeout, api_key=self.api_key, allow_remote=self.allow_remote)
             calls = (data.get("message") or {}).get("tool_calls") or []
         else:
             data = _post(self.url + "/v1/chat/completions", {"model": self.model, "messages": msgs, "tools": tools,
-                                                              "tool_choice": "auto"}, self.timeout)
+                                                              "tool_choice": "auto"}, self.timeout,
+                         api_key=self.api_key, allow_remote=self.allow_remote)
             calls = ((data.get("choices") or [{}])[0].get("message") or {}).get("tool_calls") or []
         if not calls:
             return None
@@ -282,24 +291,37 @@ class LocalLLM:
                 args = json.loads(args)
             except json.JSONDecodeError:
                 return None
-        return Intent(fn.get("name"), args if isinstance(args, dict) else {}, source=f"로컬 LLM({self.model})")
+        label = "원격 LLM" if self.allow_remote else "로컬 LLM"
+        return Intent(fn.get("name"), args if isinstance(args, dict) else {}, source=f"{label}({self.model})")
 
 
 # ---------------------------------------------------------------- 실행
 
 def load_settings(home) -> dict:
+    import os
     p = Path(home.path) / "settings.json"
     s = {"llm": {"enabled": False, "kind": "ollama", "url": "http://127.0.0.1:11434", "model": ""}, "log_questions": True}
     if p.exists():
         user = json.loads(p.read_text("utf-8"))
         s["llm"].update(user.get("llm", {}))
         s["log_questions"] = user.get("log_questions", True)
+    if os.environ.get("LABTRACE_ALLOW_REMOTE_LLM") == "1" and os.environ.get("LABTRACE_LLM_URL") and os.environ.get("LABTRACE_LLM_MODEL"):
+        s["llm"] = {
+            "enabled": True,
+            "kind": os.environ.get("LABTRACE_LLM_KIND", "openai"),
+            "url": os.environ["LABTRACE_LLM_URL"],
+            "model": os.environ["LABTRACE_LLM_MODEL"],
+            "api_key": os.environ.get("LABTRACE_LLM_API_KEY"),
+            "allow_remote": True,
+        }
+    if os.environ.get("LABTRACE_NO_LOG") == "1":
+        s["log_questions"] = False
     return s
 
 
 def save_settings(home, s: dict):
     if s["llm"].get("url"):
-        check_local_url(s["llm"]["url"])
+        check_local_url(s["llm"]["url"], allow_remote=bool(s["llm"].get("allow_remote")))
     (Path(home.path) / "settings.json").write_text(json.dumps(s, ensure_ascii=False, indent=2), "utf-8")
 
 
@@ -336,7 +358,8 @@ class Agent:
         self.settings = settings or load_settings(home)
         if llm is None and self.settings["llm"].get("enabled") and self.settings["llm"].get("model"):
             c = self.settings["llm"]
-            llm = LocalLLM(c["url"], c["model"], c.get("kind", "ollama"))
+            llm = LocalLLM(c["url"], c["model"], c.get("kind", "ollama"),
+                           api_key=c.get("api_key"), allow_remote=bool(c.get("allow_remote")))
         self.llm = llm
 
     def _run(self, it: Intent):

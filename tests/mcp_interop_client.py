@@ -9,10 +9,13 @@ from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 
+import os
+
+
 async def main(root, home, extra):
-    params = StdioServerParameters(command=sys.executable if False else "python3",
+    params = StdioServerParameters(command=sys.executable,
                                    args=["-m", "labtrace", "--home", home, "mcp-serve", *extra],
-                                   cwd=root, env={"LABTRACE_NOW": "2026-12-07T10:00:00"})
+                                   cwd=root, env={**os.environ, "LABTRACE_NOW": "2026-12-07T10:00:00"})
     out = {}
     async with stdio_client(params) as streams:
         read, write = streams

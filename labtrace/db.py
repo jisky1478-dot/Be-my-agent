@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
 SCHEMA = """
@@ -37,23 +38,28 @@ class Home:
         self.path.mkdir(parents=True, exist_ok=True)
         for sub in ("raw", "published", "drafts", "briefs"):
             (self.path / sub).mkdir(exist_ok=True)
-        self.conn = sqlite3.connect(self.path / "labtrace.db", check_same_thread=False)  # 웹 UI는 단일 스레드 서버
+        self._lock = threading.RLock()
+        self.conn = sqlite3.connect(self.path / "labtrace.db", check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
-        self.conn.executescript(SCHEMA)
-        from .folder_index import SCHEMA as FOLDER_SCHEMA
-        self.conn.executescript(FOLDER_SCHEMA)
-        self.conn.commit()
+        with self._lock:
+            self.conn.executescript(SCHEMA)
+            from .folder_index import SCHEMA as FOLDER_SCHEMA
+            self.conn.executescript(FOLDER_SCHEMA)
+            self.conn.commit()
 
     def q(self, sql, args=()):
-        return self.conn.execute(sql, args).fetchall()
+        with self._lock:
+            return self.conn.execute(sql, args).fetchall()
 
     def one(self, sql, args=()):
-        return self.conn.execute(sql, args).fetchone()
+        with self._lock:
+            return self.conn.execute(sql, args).fetchone()
 
     def x(self, sql, args=()):
-        cur = self.conn.execute(sql, args)
-        self.conn.commit()
-        return cur
+        with self._lock:
+            cur = self.conn.execute(sql, args)
+            self.conn.commit()
+            return cur
 
     def audit(self, actor, action, detail):
         from .util import now_iso
