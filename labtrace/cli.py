@@ -82,10 +82,14 @@ def cmd_demo(home: Home, args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="labtrace", description="연구 자료 찾기·수정 위치 찾기·즉시 정리 (로컬 단일 사용자 시제품)")
-    ap.add_argument("--home", default=os.environ.get("LABTRACE_HOME", "labhome"), help="작업 폴더(DB·원본·산출물)")
+    ap.add_argument("--home", default=None, help="자료 위치(DB·자료함·산출물). 기본: Windows %%LOCALAPPDATA%%\\labtrace")
     ap.add_argument("--exp", default=os.environ.get("LABTRACE_EXP", "main"), help="실험 ID (기본 main)")
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("demo", help="두 실험 + 합격 시험 시나리오")
+    s = sp.add_parser("app", help="★ 앱 실행: 서버를 켜고 창을 엶(바로가기가 이것을 실행)")
+    s.add_argument("--port", type=int); s.add_argument("--no-window", action="store_true")
+    s = sp.add_parser("install", help="★ Windows 바탕화면·시작 메뉴 바로가기 만들기(단축키 Ctrl+Alt+L)")
+    s.add_argument("--launch", action="store_true", help="설치 후 바로 실행")
     # ★ 시간 단축 3종
     s = sp.add_parser("find", help="예전 자료 다시 찾기(모든 실험)"); s.add_argument("query", nargs="+")
     s.add_argument("--kind", action="append", choices=search.KINDS); s.add_argument("--since"); s.add_argument("--until")
@@ -149,7 +153,25 @@ def main(argv=None):
     s = sp.add_parser("serve", help="웹 UI"); s.add_argument("--port", type=int, default=8765)
     s.add_argument("--open", action="store_true", help="서버가 켜진 뒤 브라우저 열기")
     a = ap.parse_args(argv)
-    home = Home(a.home)
+    from .launcher import default_home
+    custom_home = a.home is not None or bool(os.environ.get("LABTRACE_HOME"))
+    home_path = Path(a.home) if a.home else default_home()
+    if a.cmd == "app":
+        from .launcher import run_app
+        return run_app(home_path, a.port, window=not a.no_window)
+    if a.cmd == "install":
+        from .launcher import install_shortcuts, launch_detached
+        try:
+            made = install_shortcuts(home_path.resolve(), custom_home)
+        except OSError as e:
+            print(f"거부됨: {e}", file=sys.stderr)
+            return 1
+        print("바로가기를 만들었습니다:\n  " + "\n  ".join(made))
+        print(f"단축키: Ctrl+Alt+L (어느 화면에서든 labtrace 열기) · 자료 위치: {home_path}")
+        if a.launch:
+            launch_detached(home_path.resolve(), custom_home)
+        return 0
+    home = Home(home_path)
     try:
         if a.cmd == "demo":
             cmd_demo(home, a)

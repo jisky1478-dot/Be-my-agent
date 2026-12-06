@@ -3,13 +3,17 @@
 승인은 이름 입력 + 확인 체크가 있어야만 된다."""
 from __future__ import annotations
 
+import json
 import mimetypes
 import urllib.parse
+from pathlib import Path
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from . import brief as brief_mod, design as design_mod, experiments, folder_index, impact, locate, schedule, search, versions
 from .rawstore import verify_raw
+
+__version__ = "0.6.0"
 
 CSS = """body{font-family:'Malgun Gothic',sans-serif;max-width:1100px;margin:1.5em auto;padding:0 1em;color:#222}
 table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.3em .5em;font-size:.9em;vertical-align:top}
@@ -19,7 +23,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.3
 
 def page(title, body):
     return (f"<!DOCTYPE html><html lang='ko'><head><meta charset='utf-8'><title>{escape(title)}</title><style>{CSS}</style></head>"
-            f"<body><nav><a href='/agent'><b>에이전트</b></a><a href='/'>개요</a><a href='/versions'>버전</a><a href='/brief?week=this'>이번 주 일정 정리</a><a href='/sources'>폴더 색인</a>"
+            f"<body><nav><a href='/'><b>← 검색 화면</b></a><a href='/agent'>대화</a><a href='/overview'>개요</a><a href='/versions'>버전</a><a href='/brief?week=this'>이번 주 일정 정리</a><a href='/sources'>폴더 색인</a>"
             f"<form action='/search' style='display:inline'><input name='q' placeholder='자료 찾기: m2, A1, 겔 강도…' size='30'> <button>찾기</button></form>"
             f"</nav><h1>{escape(title)}</h1>{body}</body></html>")
 
@@ -177,6 +181,73 @@ def agent_page(home):
 
 class H(BaseHTTPRequestHandler):
     home = None
+    MAX_UPLOAD = 300 * 1024 * 1024
+
+    # --- 보안: 이 PC의 브라우저 탭에서 온 요청만 받는다(다른 웹사이트·DNS 리바인딩 차단)
+    def _origins(self):
+        port = self.server.server_address[1]
+        return {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def _guard(self, post=False) -> bool:
+        if self.headers.get("Host", "") not in self._origins():
+            self._send("허용되지 않은 주소", "text/plain; charset=utf-8", 403)
+            return False
+        origin = self.headers.get("Origin")
+        if post and origin and urllib.parse.urlparse(origin).netloc not in self._origins():
+            self._send("다른 사이트에서 온 요청은 받지 않습니다", "text/plain; charset=utf-8", 403)
+            return False
+        if post and self.path.startswith("/api/") and self.headers.get("X-Labtrace") != "1":
+            self._send("잘못된 요청", "text/plain; charset=utf-8", 403)
+            return False
+        return True
+
+    def _json(self, obj, code=200):
+        self._send(json.dumps(obj, ensure_ascii=False, default=str), "application/json; charset=utf-8", code)
+
+    def _api_get(self, path, q):
+        from . import app, preview
+        if path == "/api/ping":
+            return self._json({"app": "labtrace", "version": __version__})
+        if path == "/api/state":
+            return self._json(app.state(self.home))
+        if path == "/api/ask":
+            return self._json(app.ask(self.home, q.get("q", "")))
+        if path == "/api/preview":
+            return self._json(preview.render(self.home, q))
+        if path == "/api/recent":
+            return self._json({"items": app.recent_items(self.home)})
+        return self._json({"error": "없음"}, 404)
+
+    def _api_post(self, path):
+        from . import app, library
+        n = int(self.headers.get("Content-Length", 0) or 0)
+        if path == "/api/upload":
+            if n > self.MAX_UPLOAD:
+                return self._json({"status": "미지원", "file": "", "message": "파일이 너무 큽니다"}, 413)
+            data = self.rfile.read(n)
+            rel = urllib.parse.unquote(self.headers.get("X-Filename", ""))
+            mt = self.headers.get("X-Mtime")
+            try:
+                r = library.store_upload(self.home, rel, data, float(mt) if mt else None, self.headers.get("X-Exp") or None)
+            except ValueError as e:
+                r = {"status": "미지원", "file": rel, "message": str(e)}
+            return self._json(r)
+        body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+        if path == "/api/open":
+            rec = library.file_record(self.home, int(body["id"]))
+            if not rec or not Path(rec["full"]).exists():
+                return self._json({"ok": False, "error": "파일이 없습니다"}, 404)
+            app.open_path(rec["full"], bool(body.get("reveal")))
+            return self._json({"ok": True})
+        if path == "/api/open-library":
+            app.open_path(str(library.lib_dir(self.home)))
+            return self._json({"ok": True})
+        if path == "/api/shutdown":
+            import threading
+            self._json({"ok": True})
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            return
+        return self._json({"error": "없음"}, 404)
 
     def _send(self, body, ctype="text/html; charset=utf-8", code=200):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
@@ -187,12 +258,19 @@ class H(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if not self._guard():
+            return
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         try:
+            if u.path.startswith("/api/"):
+                return self._api_get(u.path, q)
+            if u.path == "/":
+                from .app import APP_HTML
+                return self._send(APP_HTML)
             if u.path == "/agent":
                 return self._send(agent_page(self.home))
-            if u.path == "/":
+            if u.path == "/overview":
                 return self._send(overview(self.home))
             if u.path.startswith("/exp/"):
                 return self._send(exp_page(self.home, u.path.split("/")[-1]))
@@ -219,10 +297,19 @@ class H(BaseHTTPRequestHandler):
                     return self._send("없음", code=404)
                 return self._send(p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
         except Exception as e:
+            if u.path.startswith("/api/"):
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
             return self._send(page("오류", f"<p class='bad'>{escape(str(e))}</p>"), code=400)
         self._send("없음", code=404)
 
     def do_POST(self):
+        if not self._guard(post=True):
+            return
+        if self.path.startswith("/api/"):
+            try:
+                return self._api_post(self.path)
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
         n = int(self.headers.get("Content-Length", 0))
         form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode("utf-8")))
         try:
@@ -258,7 +345,7 @@ class H(BaseHTTPRequestHandler):
 def serve(home, port=8765, open_browser=False):
     import threading
     import webbrowser
-    url = f"http://127.0.0.1:{port}/agent"
+    url = f"http://127.0.0.1:{port}/"
     H.home = home
     try:
         srv = HTTPServer(("127.0.0.1", port), H)

@@ -87,9 +87,8 @@ def _col_letters(ref: str) -> str:
     return re.match(r"[A-Z]+", ref).group(0) if ref and re.match(r"[A-Z]+", ref) else ""
 
 
-def read_xlsx(path: Path) -> list[dict]:
-    """반환: [{loc, text}] — 시트의 행 하나가 한 조각. 첫 행이 글자 위주면 열 이름으로 쓴다."""
-    chunks = []
+def iter_xlsx(path: Path):
+    """시트 행을 차례로 낸다: (시트 이름, 행 번호 문자열, [(열 문자, 값)]). 빈 행은 건너뜀."""
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
         shared = []
@@ -128,7 +127,6 @@ def read_xlsx(path: Path) -> list[dict]:
         for sname, target in sheets:
             if not target or target not in names:
                 continue
-            header, n_rows = None, 0
             for _, row in ET.iterparse(z.open(target)):
                 if _local(row.tag) != "row":
                     continue
@@ -162,21 +160,33 @@ def read_xlsx(path: Path) -> list[dict]:
                     if val != "":
                         cells.append((_col_letters(c.get("r", "")), val))
                 row.clear()
-                if not cells:
-                    continue
-                n_rows += 1
-                if n_rows > MAX_ROWS_PER_SHEET:
-                    chunks.append({"loc": f"시트 '{sname}'", "text": f"(행 {MAX_ROWS_PER_SHEET}개 초과 — 이후 행은 색인하지 않음)"})
-                    break
-                if header is None:
-                    texty = sum(1 for _, v in cells if not re.fullmatch(r"-?[\d.]+(e-?\d+)?", v))
-                    if texty * 2 >= len(cells):
-                        header = dict(cells)
-                        chunks.append({"loc": f"시트 '{sname}' · {rnum}행(열 이름)", "text": " | ".join(v for _, v in cells)})
-                        continue
-                    header = {}
-                parts = [f"{header[col]}: {v}" if header.get(col) else v for col, v in cells]
-                chunks.append({"loc": f"시트 '{sname}' · {rnum}행", "text": " | ".join(parts)})
+                if cells:
+                    yield sname, rnum, cells
+
+
+
+
+def read_xlsx(path: Path) -> list[dict]:
+    """반환: [{loc, text}] — 시트의 행 하나가 한 조각. 첫 행이 글자 위주면 열 이름으로 쓴다."""
+    chunks, state = [], {}
+    for sname, rnum, cells in iter_xlsx(path):
+        st = state.setdefault(sname, {"header": None, "n": 0, "stop": False})
+        if st["stop"]:
+            continue
+        st["n"] += 1
+        if st["n"] > MAX_ROWS_PER_SHEET:
+            chunks.append({"loc": f"시트 '{sname}'", "text": f"(행 {MAX_ROWS_PER_SHEET}개 초과 — 이후 행은 색인하지 않음)"})
+            st["stop"] = True
+            continue
+        if st["header"] is None:
+            texty = sum(1 for _, v in cells if not re.fullmatch(r"-?[\d.]+(e-?\d+)?", v))
+            if texty * 2 >= len(cells):
+                st["header"] = dict(cells)
+                chunks.append({"loc": f"시트 '{sname}' · {rnum}행(열 이름)", "text": " | ".join(v for _, v in cells)})
+                continue
+            st["header"] = {}
+        parts = [f"{st['header'][col]}: {v}" if st["header"].get(col) else v for col, v in cells]
+        chunks.append({"loc": f"시트 '{sname}' · {rnum}행", "text": " | ".join(parts)})
     return chunks
 
 
@@ -252,12 +262,15 @@ def date_hint(relpath: str, mtime: float) -> str:
     return datetime.fromtimestamp(mtime, TZ).date().isoformat()
 
 
-def add_source(home, folder, exp: str | None = None) -> int:
+def add_source(home, folder, exp: str | None = None, managed: bool = False) -> int:
+    """managed=True: labtrace 자료함(홈/library) 안의 폴더 — 끌어다 놓기로 복사해 온 파일."""
     init(home)
     p = Path(folder).expanduser().resolve()
     if not p.is_dir():
         raise ValueError(f"폴더가 아님: {p}")
-    if home.path == p or home.path in p.parents:
+    lib = (home.path / "library").resolve()
+    inside_lib = p == lib or lib in p.parents
+    if (home.path.resolve() == p or home.path.resolve() in p.parents) and not (managed and inside_lib):
         raise ValueError("labtrace 홈 폴더 안은 색인하지 않습니다.")
     r = home.one("SELECT id FROM sources WHERE path=?", (str(p),))
     if r:
@@ -365,7 +378,7 @@ def search_chunks(home, terms: list[str], exp: str | None = None, kinds=None, si
     init(home)
     if not terms:
         return []
-    sql = ("SELECT c.loc, c.text, c.ord, f.relpath, f.kind, f.size, f.mtime, f.date_hint, s.path AS root, s.experiment_id "
+    sql = ("SELECT c.loc, c.text, c.ord, f.id AS file_id, f.relpath, f.kind, f.size, f.mtime, f.date_hint, s.path AS root, s.experiment_id "
            "FROM ext_chunks c JOIN ext_files f ON f.id=c.file_id JOIN sources s ON s.id=f.source_id WHERE f.status='색인됨'")
     args = []
     for t in terms:
@@ -386,6 +399,6 @@ def search_chunks(home, terms: list[str], exp: str | None = None, kinds=None, si
             continue
         full = Path(r["root"]) / r["relpath"]
         out.append({"kind": r["kind"], "exp": r["experiment_id"] or "폴더", "where": f"{r['relpath']} · {r['loc']}",
-                    "date": r["date_hint"], "text": r["text"], "path": str(full), "file": r["relpath"], "loc": r["loc"],
+                    "date": r["date_hint"], "text": r["text"], "path": str(full), "file_id": r["file_id"], "file": r["relpath"], "loc": r["loc"],
                     "role": ("폴더 자료 " + freshness(full, r["size"], r["mtime"])).strip()})
     return out

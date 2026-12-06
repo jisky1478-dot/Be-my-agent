@@ -5,6 +5,7 @@ import ipaddress
 import json
 import socket
 import threading
+import urllib.parse
 import urllib.request
 from datetime import date
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -266,6 +267,14 @@ def test_no_non_loopback_connections(tmp_path, monkeypatch):
         r = op.open(urllib.request.Request(base + "/ask", data="q=m2+어디".encode(), method="POST"))
         page = r.read().decode()
         assert "m2" in page and "🔎 해석" in page   # 303 → /agent 로 따라가서 대화가 보임
+        from pathlib import Path
+        pptx = Path(__file__).resolve().parent.parent / "fixtures/folder_sample/랩미팅/261201_랩미팅_연구자1.pptx"
+        r = op.open(urllib.request.Request(base + "/api/upload", data=pptx.read_bytes(), method="POST",
+                                           headers={"X-Labtrace": "1", "X-Filename": "drop.pptx"}))
+        assert json.loads(r.read())["status"] == "추가됨"
+        r = json.loads(op.open(base + "/api/ask?q=" + urllib.parse.quote("재확인")).read())
+        for it in r["items"]:
+            op.open(base + "/api/preview?" + it["pv"]).read()
     finally:
         srv.shutdown()
     assert attempts == []
@@ -310,7 +319,7 @@ def test_serve_opens_browser_after_bind_and_handles_busy_port(demo, monkeypatch)
     try:
         with contextlib.redirect_stdout(io.StringIO()) as out:
             assert web.serve(demo, port, open_browser=True) == 1   # 이미 사용 중 → 안내 후 종료(브라우저는 기존 주소로)
-        assert "이미 켜져" in out.getvalue() and opened == [f"http://127.0.0.1:{port}/agent"]
+        assert "이미 켜져" in out.getvalue() and opened == [f"http://127.0.0.1:{port}/"]
     finally:
         busy.close()
     opened.clear()
@@ -322,9 +331,9 @@ def test_serve_opens_browser_after_bind_and_handles_busy_port(demo, monkeypatch)
             if opened:
                 break
             time.sleep(0.05)
-    assert opened == [f"http://127.0.0.1:{port}/agent"]
+    assert opened == [f"http://127.0.0.1:{port}/"]
     op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    assert "labtrace 에이전트" in op.open(opened[0]).read().decode()
+    assert "labtrace" in op.open(opened[0]).read().decode()
 
 
 def test_empty_home_agent_page_explains_next_step(tmp_path):
