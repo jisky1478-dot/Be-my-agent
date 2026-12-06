@@ -60,7 +60,7 @@ def test_initialize_negotiation(lab2):
 
 def test_only_read_only_tools(lab2):
     tools = rpc(Server(lab2), "tools/list")["result"]["tools"]
-    assert {t["name"] for t in tools} == {"find", "where_to_fix", "preview_correction", "brief_experiment", "brief_schedule", "list_experiments"}
+    assert {t["name"] for t in tools} == {"gather_evidence", "find", "where_to_fix", "preview_correction", "brief_experiment", "brief_schedule", "list_experiments"}
     for t in tools:
         assert t["annotations"]["readOnlyHint"] is True and t["annotations"]["destructiveHint"] is False
         assert t["name"] not in WRITE_NAMES

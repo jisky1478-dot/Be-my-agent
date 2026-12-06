@@ -1,6 +1,7 @@
 # labtrace — 내 문서(엑셀·PPT·PDF) 찾기·정리 에이전트 & MCP 서버 (v0.9, 로컬 PC · Be My Agent 빌더 호환)
 
 > **v0.9 변경 (2026-12-06 사용자 피드백 반영)** — 연구자 전용이 아니라 문서를 다루는 누구나 쓸 수 있게 화면 문구를 바꿨습니다.
+> - **근거 모으기 도구(`gather_evidence`, MCP)**: 빌더·Claude 같은 MCP 클라이언트의 LLM이 "왜?", "뭐야?" 같은 설명형 질문에 답할 때 쓰는 도구. 질문 원문에서 핵심어를 뽑아 번호 붙은 원문 근거 [E1]…(파일·위치·날짜·최신 여부)와 답변 규칙(문장마다 [E번호], 근거 밖 추측 금지, 일반 지식은 따로 표시)을 돌려줍니다.
 > - **PPT 미리 보기를 원본 모양으로**: 슬라이드를 PowerPoint(Windows, 설치 시) 또는 LibreOffice로 실제로 그려 이미지로 보여 줍니다. 표 스타일·병합 셀·셀 색·글꼴 줄바꿈이 원본대로 나옵니다. 검색어 위치는 `글자·검색어 강조` 탭에서 봅니다. 둘 다 없으면 단순 재현으로 보여 주고 그 사실을 화면에 표시합니다.
 > - **업로드 진행률(%)**: 전체 %, 파일별 전송 %·색인 중, 속도(MB/s), 남은 시간. 3개 파일 동시 전송, 지원하지 않는 형식은 보내기 전에 걸러 냄. 30쪽이 넘는 PDF는 `pdftotext`가 있으면 그것으로 읽어 276쪽 PDF 업로드·색인이 약 9초→0.9초(작은 PDF는 띄어쓰기가 더 자연스러운 pypdf 유지).
 > - **캘린더 · 구간 정리 탭**: 파일 날짜(이름의 날짜, 없으면 수정일 — 화면에 ⓜ로 구분)로 달력에 표시. 날짜 클릭 = 그날 파일, 두 날짜 클릭 = 그 기간 정리.
@@ -239,7 +240,7 @@ labtrace/
   experiments.py 여러 실험
   search.py     ① 다시 찾기        locate.py ② 고칠 곳 찾기     brief.py ③ 즉시 정리
   folder_index.py 기존 폴더 색인(xlsx·pptx, 읽기 전용)
-  mcp_server.py MCP 서버(stdio, 읽기 전용 도구 6개, 표준 라이브러리)
+  mcp_server.py MCP 서버(stdio·Streamable HTTP, 읽기 전용 도구 7개, 표준 라이브러리)
 scripts/make_folder_sample.py  합성 연구실 폴더 fixture 생성기
 fixtures/       합성 CSV·설계 카드·진행표 (쿠키 경도, 한천 겔 강도), folder_sample/(엑셀·PPT·미지원·깨진 파일)
 tests/          합격 시험·실패 시험
@@ -260,7 +261,7 @@ MCP 클라이언트(예: Claude 데스크톱, Claude Code)에 연결하면 이�
 python -m labtrace --home labhome mcp-serve --allow-exp cookie
 ```
 
-- **읽기 전용**: 도구 6개(find, where_to_fix, preview_correction, brief_experiment, brief_schedule, list_experiments)는 모두 읽기 전용입니다. 승인·정정·발행·반입은 MCP로 할 수 없고, 연구자가 CLI나 웹에서 직접 합니다.
+- **읽기 전용**: 도구 7개(gather_evidence, find, where_to_fix, preview_correction, brief_experiment, brief_schedule, list_experiments)는 모두 읽기 전용입니다. 승인·정정·발행·반입은 MCP로 할 수 없고, 연구자가 CLI나 웹에서 직접 합니다.
 - ⚠ **데이터 전송**: 도구 결과는 연결한 클라이언트와 **그 모델 제공자에게 전달됩니다.** 미공개 데이터는 `--allow-exp`로 범위를 좁히세요. 실험에 연결되지 않은 폴더 자료는 `--include-unlinked-folders`를 줄 때만 노출됩니다.
 - **클라이언트 설정 예시**: 아래 명령은 **이 세션에서 실행해 확인하지 않았습니다.** 각 클라이언트 문서를 확인하세요.
 

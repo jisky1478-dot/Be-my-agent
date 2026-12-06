@@ -237,7 +237,7 @@ def test_streamable_http_interop_with_official_sdk(preloaded_home):
         assert out["all_read_only"] is True
         assert out["find_ok"] and out["where_ok"] and out["brief_exp_ok"] and out["brief_sched_ok"]
         assert "count.A" in out["preview_flagged"]
-        assert "2026-07-28" in out["discover_versions"] and out["discover_tools_count"] == 6
+        assert "2026-07-28" in out["discover_versions"] and out["discover_tools_count"] == 7
 
 
 def test_cloud_default_allows_upload_and_has_home_nav(preloaded_home):
@@ -299,3 +299,39 @@ def test_period_content_synthesis_and_whatif_apis(preloaded_home):
         mres = json.loads(body)["result"]
         assert code == 200 and mres["isError"] is False
         assert mres["structuredContent"]["doc_count"] >= 4
+
+
+def test_gather_evidence_numbered_grounded(tmp_path, monkeypatch):
+    """③ 빌더 LLM용: 질문 원문 → 핵심어 → 번호 붙은 원문 근거 + 답변 규칙. 근거 없으면 0건으로 추측 금지 안내."""
+    monkeypatch.setenv("LABTRACE_NOW", "2026-12-07T10:00:00")
+    from labtrace.db import Home
+    from labtrace.mcp_server import Server
+    h = Home(tmp_path / "h")
+    from labtrace import cli
+    cli.main(["--home", str(h.path), "preload-demo"])
+    s = Server(h)
+    r = s.call({"name": "gather_evidence", "arguments": {"question": "프로브 교체는 왜 했어?"}})
+    sc, txt = r["structuredContent"], r["content"][0]["text"]
+    assert not r["isError"] and sc["keywords"] == ["프로브", "교체"] and sc["count"] >= 3
+    assert [e["id"] for e in sc["evidence"]] == [f"E{i}" for i in range(1, sc["count"] + 1)]
+    assert any("기준선이 흔들려" in e["text"] and e["source"].endswith("2쪽") for e in sc["evidence"])
+    assert "[E1]" in txt and "답변 규칙" in txt and "자료 밖 일반 지식" in txt
+    assert not any("/" in e["source"] and e["source"].startswith("/") for e in sc["evidence"])   # 서버 경로 노출 없음
+    r = s.call({"name": "gather_evidence", "arguments": {"question": "젤란검이 뭐야?"}})
+    assert r["structuredContent"]["keywords"] == ["젤란검"] and r["structuredContent"]["count"] == 1
+    r = s.call({"name": "gather_evidence", "arguments": {"question": "한천 농도가 높을수록 겔 강도가 왜 커져?"}})
+    ev = r["structuredContent"]["evidence"]
+    texts = [e["text"] for e in ev]
+    assert len(texts) == len({t for t in texts}) and any("339.75" in t for t in texts)   # 중복 없이 실제 수치 근거 포함
+    r = s.call({"name": "gather_evidence", "arguments": {"question": "오늘 점심 뭐 먹지?"}})
+    assert r["structuredContent"]["count"] == 0 and "추측해 답하지 말고" in r["content"][0]["text"]
+    r = Server(h, allow_exps=["cookie"]).call({"name": "gather_evidence", "arguments": {"question": "프로브 교체"}})
+    assert all(e["experiment"] in ("cookie", "") for e in r["structuredContent"]["evidence"])
+    assert all(e["experiment"] != "" for e in r["structuredContent"]["evidence"])   # 폴더 자료도 범위 밖이면 숨김
+
+
+def test_keywords_strip_question_words():
+    from labtrace.agent import keywords
+    assert keywords("젤란검이 뭐야?") == ["젤란검"]
+    assert keywords("쿠키 경도 결과 정리해줘") == ["쿠키", "경도", "결과"]
+    assert keywords("한천 농도가 높을수록 겔 강도가 왜 커져?") == ["한천", "농도", "겔", "강도"]

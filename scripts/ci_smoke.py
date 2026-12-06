@@ -140,7 +140,16 @@ def run_url(base: str, expect: str) -> None:
                                  headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     with OPENER.open(req, timeout=30) as r:
         tools = json.loads(r.read().decode("utf-8"))["result"]["tools"]
-    check(len(tools) >= 6, "MCP tools/list", f"{len(tools)}개")
+    check(len(tools) >= 7 and tools[0]["name"] == "gather_evidence", "MCP tools/list(근거 모으기 포함)", f"{len(tools)}개")
+    body = json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "gather_evidence", "arguments": {"question": "프로브 교체는 왜 했어?"}}}).encode()
+    req = urllib.request.Request(base + "/mcp", data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    with OPENER.open(req, timeout=30) as r:
+        res = json.loads(r.read().decode("utf-8"))["result"]
+    txt = res["content"][0]["text"]
+    check(not res.get("isError") and "[E1]" in txt and "답변 규칙" in txt and "프로브 교체" in txt,
+          "MCP gather_evidence: 번호 붙은 근거 + 답변 규칙", f"{res.get('structuredContent', {}).get('count')}건")
 
 
 def run_local(render: bool) -> None:

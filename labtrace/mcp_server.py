@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import date
 
@@ -27,9 +28,32 @@ FIELDS = ["formulation", "batch_id", "value", "unit"]
 
 NOTICE = ("labtrace MCP 서버: 이 서버가 돌려주는 실험 자료는 연결한 MCP 클라이언트와 그 클라이언트가 쓰는 "
           "모델 제공자에게 전달됩니다. 미공개 데이터는 --allow-exp로 노출 범위를 제한하세요. "
-          "모든 도구는 읽기 전용이며 승인·정정·발행은 할 수 없습니다.")
+          "모든 도구는 읽기 전용이며 승인·정정·발행은 할 수 없습니다.\n"
+          "사용법: 설명·요약·'왜' 질문은 gather_evidence를 먼저 호출해 번호 붙은 근거 [E1]…를 받고, 문장마다 [E번호]를 달아 "
+          "근거에 적힌 내용만으로 답하세요. 근거가 없으면 '자료에서 확인되지 않음'이라고 답하고 추측하지 마세요. "
+          "특정 위치 찾기는 find, 고칠 곳은 where_to_fix, 실험·기간 정리는 brief_experiment·brief_schedule을 쓰세요.")
+
+ANSWER_RULES = (
+    "답변 규칙: ① 위 근거 [E번호]에 적힌 내용만으로 답한다. ② 사실을 말하는 문장마다 끝에 [E번호]를 붙인다. "
+    "③ 숫자·날짜·단위·ID는 원문 그대로 옮긴다(반올림·환산 금지). ④ 근거가 질문에 답하기에 부족하면 "
+    "'자료에서 확인되지 않음'이라고 쓰고 추측하지 않는다. ⑤ '왜'처럼 원인을 묻는데 근거에 원인 설명이 없으면 그렇게 밝히고, "
+    "일반 지식을 덧붙일 때는 [자료 밖 일반 지식]이라고 표시해 근거와 섞지 않는다. ⑥ 상태가 '대체됨'인 근거는 최신이 아님을 알린다. "
+    "⑦ 끝에 '출처' 목록으로 [E번호] 파일·위치를 적는다."
+)
 
 TOOLS = [
+    {"name": "gather_evidence", "title": "질문에 대한 근거 모으기",
+     "description": "자연어 질문을 그대로 넣으면 핵심어를 뽑아 모든 자료(엑셀 행·PPT 슬라이드·PDF 쪽·보고서 문장·진행표·설계 카드)를 찾고, "
+                    "번호 붙은 근거 [E1], [E2]…를 원문 그대로(파일·위치·날짜·최신 여부 포함) 돌려준다. "
+                    "'~가 뭐야?', '~ 왜 그랬어?', '~ 요약해줘', '~에 대해 알려줘'처럼 설명·요약이 필요한 질문에는 이 도구를 먼저 쓰고, "
+                    "결과에 함께 오는 답변 규칙대로 문장마다 [E번호]를 달아 답한다. 근거가 0건이면 자료에 없다는 뜻이다.",
+     "inputSchema": {"type": "object", "properties": {
+         "question": {"type": "string", "description": "사용자 질문 원문(그대로 넣는다)"},
+         "since": {"type": "string", "description": "선택: YYYY-MM-DD"},
+         "until": {"type": "string", "description": "선택: YYYY-MM-DD"},
+         "experiment": {"type": "string", "description": "선택: 실험 ID"},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8}},
+         "required": ["question"], "additionalProperties": False}},
     {"name": "find", "title": "연구 자료 찾기",
      "description": "모든 실험의 측정행·보고서 문장·슬라이드·일정·정정 사유와 색인된 폴더의 엑셀/PPT/PDF를 검색한다. "
                     "검색어는 조사·어미를 뺀 핵심 키워드 1~2개로 짧게 넣는다(예: 'm2', '프로브 교체', '오븐 예열', '재확인'). "
@@ -120,6 +144,74 @@ class Server:
         rows = [d for d in res["results"] if self._ok_exp(d["exp"])]
         res = {**res, "count": len(rows), "results": rows[: min(int(a.get("limit", 20)), 100)]}
         return search.to_text(res), {"count": res["count"], "results": res["results"]}
+
+    def t_gather_evidence(self, a):
+        from . import agent
+        q = (a.get("question") or "").strip()
+        if not q:
+            raise ToolError("question이 비었습니다.")
+        words = agent.keywords(q)
+        if not words:
+            raise ToolError("질문에서 찾을 핵심어를 뽑지 못했습니다. 측정 ID·이름·단어를 넣어 다시 물어 주세요.")
+        if a.get("experiment"):
+            self._need_exp(a["experiment"])
+        since, until = a.get("since"), a.get("until")
+        if not since and not until:
+            since, until = agent._month_range(q, versions.today())       # '11월 …' → 그 달로 좁힘
+        kw = {"exp": a.get("experiment"), "since": since, "until": until}
+        limit = min(int(a.get("limit", 8)), 20)
+        full = [d for d in search.search(self.home, " ".join(words), limit=500, **kw)["results"] if self._ok_exp(d["exp"])]
+        seen = {(d["kind"], d["where"], d["text"]) for d in full}
+        part = []
+        if len(full) < limit and len(words) >= 2:
+            pr = search.search_partial(self.home, words, exp=kw["exp"], since=since, until=until)
+            for d in pr["results"]:
+                key = (d["kind"], d["where"].split(" · 부분 일치")[0], d["text"])
+                if key not in seen and self._ok_exp(d["exp"]):
+                    seen.add(key)
+                    part.append(d)
+        # 같은 문장이 설계 카드·보고서 등에 겹쳐 나오면 한 번만, 한 파일·한 곳은 먼저 3건까지만(근거가 엑셀 한 장으로 채워지지 않게)
+        cand = [(j < len(full), d) for j, d in enumerate(full + part)]
+        picked, norms, per = [], [], {}
+        for cap in (3, limit):
+            for is_full, d in cand:
+                if len(picked) >= limit:
+                    break
+                nt = re.sub(r"\W+", "", str(d["text"]).lower())
+                src = d["where"].split(" · ")[0]
+                if not nt or any(nt in o or o in nt for o in norms) or per.get(src, 0) >= cap:
+                    continue
+                norms.append(nt)
+                per[src] = per.get(src, 0) + 1
+                picked.append((is_full, d))
+        picked.sort(key=lambda x: not x[0])          # 모든 핵심어 일치를 앞에(안정 정렬: 검색 순위 유지)
+        n_full = sum(1 for f, _ in picked if f)
+        picked = [d for _, d in picked]
+        ev = []
+        for i, d in enumerate(picked, 1):
+            where = d["where"].split(" · 부분 일치")[0]
+            status = d.get("role") or ""
+            if status == "폴더 자료":
+                status = "원본 파일"
+            ev.append({"id": f"E{i}", "kind": d["kind"], "experiment": d["exp"] if d["exp"] not in ("폴더", None) else "",
+                       "source": where, "date": d.get("date") or "", "status": status,
+                       "label": d.get("label") or "", "match": "모든 핵심어" if i <= n_full else
+                       f"일부 핵심어({', '.join(d.get('matched', []))})",
+                       "text": " ".join(str(d["text"]).split())[:600]})
+        head = [f"질문: {q}", f"핵심어: {', '.join(words)}" + (f" · 기간 {since}~{until}" if since else ""),
+                f"근거: {len(ev)}건 (모든 핵심어 일치 {n_full}건" + (f", 일부 일치 {len(ev) - n_full}건" if len(ev) > n_full else "") + ")"]
+        if not ev:
+            return "\n".join(head + ["", "이 질문에 대한 근거를 자료에서 찾지 못했습니다. 자료에 없는 내용이므로 추측해 답하지 말고, "
+                                           "다른 표현(ID·영문·약어)으로 다시 묻도록 안내하세요."]), \
+                {"question": q, "keywords": words, "count": 0, "evidence": [], "rules": ANSWER_RULES}
+        body = []
+        for e in ev:
+            meta = " · ".join(x for x in (e["kind"], e["experiment"], e["source"], e["date"] and f"날짜 {e['date']}",
+                                          e["status"] and f"상태 {e['status']}", e["label"] and f"라벨 {e['label']}",
+                                          e["match"] != "모든 핵심어" and e["match"]) if x)
+            body.append(f"[{e['id']}] {meta}\n     “{e['text']}”")
+        return "\n".join(head + [""] + body + ["", ANSWER_RULES]), \
+            {"question": q, "keywords": words, "count": len(ev), "evidence": ev, "rules": ANSWER_RULES}
 
     def t_where_to_fix(self, a):
         if not (a.get("row") or a.get("batch") or a.get("formulation")):

@@ -30,7 +30,10 @@ JOSA = sorted(["은", "는", "이", "가", "을", "를", "의", "에", "에서",
 STOP = {"찾아줘", "찾아", "찾기", "찾아봐", "검색", "검색해줘", "어디", "어디에", "어디있어", "있었지", "있지", "있어", "있었나",
         "뭐였지", "뭐야", "좀", "줘", "알려줘", "보여줘", "해줘", "관련", "자료", "내용", "거", "것", "그", "그거", "있던",
         "나왔던", "했던", "언제", "적힌", "써있던", "들어간", "파일", "다시", "혹시", "말이야", "기억", "안나", "나는데",
-        "곳", "데", "때", "적", "썼던", "쓴", "적었던", "부분"}
+        "곳", "데", "때", "적", "썼던", "쓴", "적었던", "부분",
+        # 설명·요약형 질문의 의문사·요청어(검색어에 섞이면 AND 검색이 0건이 된다: '젤란검이 뭐야?' → '젤란검 뭐')
+        "뭐", "왜", "무엇", "무엇인가", "무엇인지", "어떤", "어때", "어떻게", "설명", "설명해줘", "요약", "요약해줘",
+        "정리", "알고", "싶어", "궁금해", "궁금", "대해", "대해서", "관해", "관해서"}
 GENERIC_TITLE = {"비교", "실험", "농도별", "측정", "분석", "결과", "연구"}
 FIELD_KO = {"배치": "batch_id", "제조배치": "batch_id", "값": "value", "측정값": "value", "단위": "unit", "배합": "formulation"}
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -83,6 +86,8 @@ def _strip_josa(tok: str, known=None) -> str:
     for j in JOSA:
         if tok.endswith(j) and len(tok) > len(j):
             base = tok[: -len(j)]
+            if len(base) < 2 and re.fullmatch(r"[가-힣]", base or "x"):
+                continue      # '경도'·'결과'·'농도'의 끝 글자는 조사가 아니다(한 글자만 남기지 않음)
             if known is None or base.lower() in known:
                 return base
     return tok
@@ -90,6 +95,17 @@ def _strip_josa(tok: str, known=None) -> str:
 
 def _tokens(text: str) -> list[str]:
     return re.findall(r"[A-Za-z0-9가-힣][\w\-.]*", text)
+
+
+def keywords(text: str) -> list[str]:
+    """자연어 질문 → 검색 핵심어(조사·어미·의문사·요청어 제거). MCP gather_evidence가 쓴다."""
+    out = []
+    for raw in _tokens(text):
+        w = _strip_josa(raw)
+        if _is_function_word(w) or w.lower() in out:
+            continue
+        out.append(w)
+    return out
 
 
 # ---------------------------------------------------------------- 해석
@@ -102,8 +118,11 @@ def _is_function_word(w: str) -> bool:
     lw = w.lower()
     if lw in STOP or re.fullmatch(r"(1[0-2]|0?[1-9])월", w):
         return True
-    if any(lw.startswith(x) and len(lw) > len(x) for x in ("언제", "어디", "뭐", "무슨", "어떻게", "있었", "찾아", "알려", "보여")):
+    if any(lw.startswith(x) and len(lw) > len(x) for x in ("언제", "어디", "뭐", "무슨", "어떻게", "있었", "찾아", "알려", "보여",
+                                                         "설명", "요약", "궁금", "무엇")):
         return True
+    if re.search(r"[가-힣](해줘|해 줘|해주세요|줘|주세요|수록|져|져요)$", w):
+        return True       # 요청·서술 어미: '정리해줘', '높을수록', '커져'
     return bool(re.search(r"[가-힣]", w)) and len(w) >= 2 and bool(_ENDING.search(w))
 
 @dataclass
