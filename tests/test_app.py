@@ -306,3 +306,9 @@ def test_windows_launchers_ascii_crlf():
         b = (ROOT / n).read_bytes()
         assert b.isascii() and b.count(b"\n") == b.count(b"\r\n"), n
     assert b"labtrace install --launch" in (ROOT / "install_windows.bat").read_bytes()
+
+
+def test_toast_has_close_button_and_keeps_failures():
+    from labtrace.app import APP_HTML
+    assert 'id="toast-x"' in APP_HTML and "closeToast" in APP_HTML and "Escape" in APP_HTML
+    assert "!lines.some(l=>l[2]==='no')" in APP_HTML   # 실패가 있으면 자동으로 닫지 않음

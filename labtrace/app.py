@@ -278,7 +278,8 @@ footer .lock{color:var(--acc);font-weight:600}footer a{color:var(--muted);cursor
 .pop .row{display:flex;gap:8px}.pop .row .btn{flex:1}
 .pop .hint{font-size:12px;color:var(--muted);line-height:1.5;margin-top:10px}
 #toast{position:fixed;right:20px;bottom:44px;width:380px;max-height:50vh;overflow:auto;background:#1f2a30;color:#e9eef0;border-radius:12px;padding:12px 14px;font-size:12.5px;display:none;z-index:60;box-shadow:0 10px 30px rgba(0,0,0,.25)}
-#toast.on{display:block}#toast .ln{display:flex;gap:8px;padding:2px 0}#toast .st{min-width:74px;font-weight:700}
+#toast.on{display:block}#toast .x{position:sticky;float:right;top:0;margin:-4px -6px 0 8px;width:26px;height:26px;border:0;border-radius:7px;background:rgba(255,255,255,.1);color:#e9eef0;font-size:13px;line-height:26px;padding:0}
+#toast .x:hover{background:rgba(255,255,255,.25)}#toast .ln{display:flex;gap:8px;padding:2px 0}#toast .st{min-width:74px;font-weight:700}
 #toast .ok{color:#7fd6a8}#toast .no{color:#ffb4a2}#toast .sk{color:#b6c2c8}
 .kbd{font-size:11px;border:1px solid #d5d2c8;border-bottom-width:2px;border-radius:4px;padding:0 5px;background:#fff;color:#555}
 </style></head><body>
@@ -377,8 +378,13 @@ function welcome(){setMain(false);rightMsg('시작하기',`<div class="welcome">
   <div class="drop-card"><div class="big">📂 엑셀·PPT·PDF 파일이나 폴더를 이 창에 끌어다 놓으세요</div><p>원본은 그대로 두고, 이 PC 안의 자료함에 복사해 바로 검색할 수 있게 만듭니다.</p>
   <button class="btn pri" onclick="$('#pop').classList.add('on')">＋ 자료 추가</button></div></div>`)}
 // ---------------- 업로드(끌어다 놓기)
-function toast(lines,keep){const t=$('#toast');t.innerHTML=lines.map(([s,m,c])=>`<div class="ln"><span class="st ${c}">${esc(s)}</span><span>${esc(m)}</span></div>`).join('');
-  t.classList.add('on');clearTimeout(t._h);if(!keep)t._h=setTimeout(()=>t.classList.remove('on'),9000)}
+function closeToast(){const t=$('#toast');clearTimeout(t._h);t.classList.remove('on')}
+function toast(lines,keep){const t=$('#toast');
+  t.innerHTML=`<button class="x" id="toast-x" title="닫기 (Esc)" aria-label="알림 닫기">✕</button>`+
+    lines.map(([s,m,c])=>`<div class="ln"><span class="st ${c}">${esc(s)}</span><span>${esc(m)}</span></div>`).join('');
+  $('#toast-x').onclick=closeToast;t.classList.add('on');clearTimeout(t._h);
+  // 모두 성공이면 8초 뒤 자동으로 닫고, 실패가 하나라도 있으면 읽을 수 있게 직접 닫을 때까지 둔다
+  if(!keep&&!lines.some(l=>l[2]==='no'))t._h=setTimeout(closeToast,8000)}
 async function walk(entry,path,out){if(entry.isFile){await new Promise(r=>entry.file(f=>{out.push([f,path+f.name]);r()},()=>r()));return}
   if(entry.isDirectory){const rd=entry.createReader();let batch;do{batch=await new Promise(r=>rd.readEntries(r,()=>r([])));
     for(const e of batch)await walk(e,path+entry.name+'/',out)}while(batch.length)}}
@@ -409,7 +415,8 @@ $('#b-recent').onclick=recent;
 $('#f-lib').onclick=()=>api('/api/open-library',{method:'POST',headers:H}).catch(e=>toast([['오류',e.message,'no']]));
 $('#b-quit').onclick=async()=>{if(!confirm('에이전트를 끌까요? (다시 켜려면 바탕화면 아이콘)'))return;try{await api('/api/shutdown',{method:'POST',headers:H})}catch(e){}
   document.body.innerHTML='<div class="welcome"><h2>labtrace를 껐습니다</h2><p>이 창을 닫아도 됩니다. 다시 켜려면 바탕화면의 labtrace 아이콘을 누르세요.</p></div>'};
-addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#q').focus();$('#q').select();return}
+addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#toast').classList.contains('on')){closeToast();return}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();$('#q').focus();$('#q').select();return}
   if(document.activeElement===$('#q')&&!['ArrowDown','ArrowUp'].includes(e.key))return;const v=visible().map(([,i])=>i);if(!v.length)return;
   const k=v.indexOf(SEL);if(e.key==='ArrowDown'){e.preventDefault();pick(v[Math.min(v.length-1,k+1)])}
   if(e.key==='ArrowUp'){e.preventDefault();pick(v[Math.max(0,k-1)])}});
