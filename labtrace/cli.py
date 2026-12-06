@@ -106,6 +106,17 @@ def main(argv=None):
     s.add_argument("folder", nargs="?", help="색인할 폴더 (생략하면 등록된 폴더 모두 다시 색인)")
     s.add_argument("--link-exp", help="이 폴더를 연결할 실험 ID(선택)")
     sp.add_parser("sources", help="색인한 폴더·파일 상태")
+    s = sp.add_parser("ask", help="★ 한국어로 묻기(한 번) — PC 안에서만 처리")
+    s.add_argument("question", nargs="+"); s.add_argument("--today")
+    s = sp.add_parser("chat", help="★ 대화형 에이전트(종료: 빈 줄 또는 '끝')")
+    s = sp.add_parser("llm", help="선택: PC 안의 로컬 LLM 연결 설정(localhost만 허용)")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--ollama", metavar="MODEL", help="Ollama 모델 이름(예: tool calling 지원 모델)")
+    g.add_argument("--openai", metavar="MODEL", help="OpenAI 호환 로컬 서버(LM Studio·llama.cpp)의 모델 이름")
+    g.add_argument("--off", action="store_true", help="로컬 LLM 끄기(규칙 기반만)")
+    s.add_argument("--url", help="로컬 서버 주소(기본: Ollama http://127.0.0.1:11434, OpenAI 호환 http://127.0.0.1:1234)")
+    s.add_argument("--test", action="store_true", help="연결 시험(질문 1개)")
+    s.add_argument("--no-log", action="store_true", help="질문 기록(agent_log.jsonl) 끄기")
     s = sp.add_parser("mcp-serve", help="MCP 서버(stdio, 읽기 전용 도구) — 결과는 연결한 클라이언트/모델 제공자로 전달됨")
     s.add_argument("--allow-exp", action="append", help="노출할 실험 ID(여러 번). 생략하면 전체")
     s.add_argument("--include-unlinked-folders", action="store_true", help="실험에 연결 안 된 폴더 자료도 노출(--allow-exp 사용 시)")
@@ -178,6 +189,43 @@ def main(argv=None):
                 for x in r[k]:
                     print(f"  {label}: {x}")
             print("원본 폴더의 파일은 읽기만 했습니다.")
+        elif a.cmd in ("ask", "chat"):
+            from .agent import Agent
+            ag = Agent(home)
+            mode = f"로컬 LLM {ag.llm.model} (보조)" if ag.llm else "규칙 기반(언어모델 없음)"
+            if a.cmd == "ask":
+                print(ag.ask(" ".join(a.question), date.fromisoformat(a.today) if a.today else None).render())
+            else:
+                print(f"labtrace 에이전트 — 모든 처리는 이 PC 안에서만 합니다. 모드: {mode}. '도움말' 입력 시 예시.")
+                while True:
+                    try:
+                        q = input("\n질문> ").strip()
+                    except (EOFError, KeyboardInterrupt):
+                        break
+                    if q in ("", "끝", "exit", "quit"):
+                        break
+                    print(ag.ask(q).render())
+        elif a.cmd == "llm":
+            from .agent import Agent, LocalLLM, load_settings, save_settings
+            st = load_settings(home)
+            if a.ollama:
+                st["llm"] = {"enabled": True, "kind": "ollama", "url": a.url or "http://127.0.0.1:11434", "model": a.ollama}
+            elif a.openai:
+                st["llm"] = {"enabled": True, "kind": "openai", "url": a.url or "http://127.0.0.1:1234", "model": a.openai}
+            elif a.off:
+                st["llm"]["enabled"] = False
+            if a.no_log:
+                st["log_questions"] = False
+            save_settings(home, st)
+            c = st["llm"]
+            print(f"로컬 LLM: {'켜짐' if c['enabled'] else '꺼짐'} · {c['kind']} · {c['url']} · 모델 {c['model'] or '—'} · "
+                  f"질문 기록 {'켜짐' if st['log_questions'] else '꺼짐'}")
+            if a.test:
+                if not c["enabled"]:
+                    raise ValueError("로컬 LLM이 꺼져 있습니다.")
+                from .agent import build_vocab
+                it = LocalLLM(c["url"], c["model"], c["kind"]).route("m2 어디 있었지?", build_vocab(home))
+                print("연결 성공 — 도구 선택:", it.tool if it else "(도구 호출 없음: tool calling 지원 모델인지 확인)", it.args if it else "")
         elif a.cmd == "mcp-serve":
             from .mcp_server import serve_stdio
             serve_stdio(home, a.allow_exp, a.include_unlinked_folders)
@@ -249,7 +297,7 @@ def main(argv=None):
         elif a.cmd == "serve":
             from .web import serve
             serve(home, a.port)
-    except (versions.ApprovalError, ValueError, KeyError) as e:
+    except (versions.ApprovalError, ValueError, KeyError, OSError) as e:
         print(f"거부됨: {e}", file=sys.stderr)
         return 1
     except Exception as e:

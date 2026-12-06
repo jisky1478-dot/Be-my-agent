@@ -4,10 +4,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import date, datetime
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, timedelta, timezone
 
-TZ = ZoneInfo("Asia/Seoul")
+try:  # Windows에는 시스템 시간대 DB가 없어 tzdata 패키지 없이는 실패할 수 있다.
+    from zoneinfo import ZoneInfo
+    TZ = ZoneInfo("Asia/Seoul")
+except Exception:  # 한국은 서머타임이 없으므로 고정 UTC+9로 대체해도 시각이 같다.
+    TZ = timezone(timedelta(hours=9), "KST")
 
 
 def now() -> datetime:

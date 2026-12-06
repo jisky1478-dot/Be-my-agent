@@ -19,7 +19,7 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.3
 
 def page(title, body):
     return (f"<!DOCTYPE html><html lang='ko'><head><meta charset='utf-8'><title>{escape(title)}</title><style>{CSS}</style></head>"
-            f"<body><nav><a href='/'>개요</a><a href='/versions'>버전</a><a href='/brief?week=this'>이번 주 일정 정리</a><a href='/sources'>폴더 색인</a>"
+            f"<body><nav><a href='/agent'><b>에이전트</b></a><a href='/'>개요</a><a href='/versions'>버전</a><a href='/brief?week=this'>이번 주 일정 정리</a><a href='/sources'>폴더 색인</a>"
             f"<form action='/search' style='display:inline'><input name='q' placeholder='자료 찾기: m2, A1, 겔 강도…' size='30'> <button>찾기</button></form>"
             f"</nav><h1>{escape(title)}</h1>{body}</body></html>")
 
@@ -157,6 +157,21 @@ def version_detail(home, vid):
     return page(f"버전 {vid}", "".join(b))
 
 
+CHAT: list = []  # (질문, 답) — 서버 실행 동안 메모리에만
+
+
+def agent_page(home):
+    from .agent import Agent, load_settings
+    st = load_settings(home)["llm"]
+    mode = f"로컬 LLM 보조: {escape(st['model'])} @ {escape(st['url'])}" if st.get("enabled") and st.get("model") else "규칙 기반(언어모델 없음)"
+    b = [f"<p>모든 처리는 <b>이 PC 안에서만</b> 합니다. 모드: {mode}. 예시는 '도움말'.</p>",
+         "<form method='post' action='/ask'><input name='q' size='70' autofocus placeholder='예: m2 어디 있었지? / 쿠키 실험 정리해줘 / 이번 주 일정'> "
+         "<button>묻기</button></form>"]
+    for q, a in reversed(CHAT[-20:]):
+        b.append(f"<div style='margin-top:1.2em'><b>질문</b> {escape(q)}<pre style='white-space:pre-wrap;background:#f6f6f6;padding:.6em'>{escape(a)}</pre></div>")
+    return page("labtrace 에이전트", "".join(b))
+
+
 class H(BaseHTTPRequestHandler):
     home = None
 
@@ -172,6 +187,8 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         try:
+            if u.path == "/agent":
+                return self._send(agent_page(self.home))
             if u.path == "/":
                 return self._send(overview(self.home))
             if u.path.startswith("/exp/"):
@@ -206,6 +223,15 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode("utf-8")))
         try:
+            if self.path == "/ask":
+                from .agent import Agent
+                q = form.get("q", "").strip()
+                if q:
+                    CHAT.append((q, Agent(self.home).ask(q).render()))
+                self.send_response(303)
+                self.send_header("Location", "/agent")
+                self.end_headers()
+                return
             if self.path == "/approve":
                 versions.approve(self.home, form["vid"], form.get("by", ""), confirm=form.get("confirm") == "1")
                 body = page("승인 완료", f"<p>{escape(form['vid'])} 발행됨. <a href='/versions'>버전 목록</a></p>")
@@ -229,5 +255,5 @@ class H(BaseHTTPRequestHandler):
 def serve(home, port=8765):
     H.home = home
     srv = HTTPServer(("127.0.0.1", port), H)
-    print(f"http://127.0.0.1:{port}/  (Ctrl+C로 종료)")
+    print(f"http://127.0.0.1:{port}/agent  (이 PC에서만 접속 가능 · Ctrl+C로 종료)")
     srv.serve_forever()

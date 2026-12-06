@@ -1,4 +1,4 @@
-# labtrace — 연구자의 시간을 줄여 주는 실험 자료 관리 도구 (v0.4, 로컬 단일 사용자)
+# labtrace — 연구자 PC 안에서만 동작하는 연구 자료 에이전트 (v0.5, 로컬 단일 사용자)
 
 ## 왜 만드는가 (정체성)
 연구자는 다음 세 순간에 시간을 가장 많이 잃습니다. labtrace는 이 세 순간을 줄이는 것을 목표로 합니다.
@@ -17,30 +17,43 @@
 - 승인본은 바꾸지 않습니다.
 - 수치는 코드가 계산합니다.
 
-모든 예시는 **합성 데이터**입니다. 라이브 AI·API 키·외부 전송 없이 작동합니다.
+모든 예시는 **합성 데이터**입니다. 라이브 AI·API 키·외부 전송 없이 작동합니다. 웹 화면은 `127.0.0.1`에만 열립니다.
 
-## 자연어로 묻기: MCP 서버 (v0.4)
-MCP 클라이언트(예: Claude 데스크톱, Claude Code)에 연결하면 이렇게 물을 수 있습니다.
-- "m2 어디 있었지?" → `find`
-- "m2 배치를 A1로 고치면 뭐가 바뀌어?" → `preview_correction`(저장 안 함)
-- "쿠키 실험 정리해 줘" / "이번 주 일정 정리해 줘" → `brief_experiment` / `brief_schedule`
+## PC에서 한국어로 묻기: 로컬 에이전트 (v0.5) ★
+개인 연구 자료는 PC 밖으로 나가지 않아야 합니다. v0.5의 에이전트는 **이 PC 안에서만** 질문을 해석하고 답합니다.
 
-수치·위치·정리 내용은 labtrace 코드가 만들고, 언어모델은 그것을 말로 옮기기만 합니다.
+**실행(Windows)**: `run_labtrace.bat`을 더블클릭 → 브라우저에 `http://127.0.0.1:8765/agent`가 열립니다. (macOS/Linux: `./run_labtrace.sh`)
+자료 폴더는 기본적으로 이 파일 옆 `labhome`이며, 환경변수 `LABTRACE_HOME`으로 바꿀 수 있습니다.
 
 ```bash
-python -m labtrace --home labhome mcp-serve --allow-exp cookie
+pip install .
 ```
-
-- **읽기 전용**: 도구 6개(find, where_to_fix, preview_correction, brief_experiment, brief_schedule, list_experiments)는 모두 읽기 전용입니다. 승인·정정·발행·반입은 MCP로 할 수 없고, 연구자가 CLI나 웹에서 직접 합니다.
-- ⚠ **데이터 전송**: 도구 결과는 연결한 클라이언트와 **그 모델 제공자에게 전달됩니다.** 미공개 데이터는 `--allow-exp`로 범위를 좁히세요. 실험에 연결되지 않은 폴더 자료는 `--include-unlinked-folders`를 줄 때만 노출됩니다.
-- **클라이언트 설정 예시**: 아래 명령은 **이 세션에서 실행해 확인하지 않았습니다.** 각 클라이언트 문서를 확인하세요.
 
 ```bash
-claude mcp add labtrace -- python -m labtrace --home /절대경로/labhome mcp-serve --allow-exp cookie
+labtrace --home labhome ask m2 어디 있었지?
 ```
 
-- 프로토콜 확인 근거: 공식 MCP Python SDK 2.3.0 클라이언트로 상호운용을 테스트했습니다(`tests/mcp_interop_client.py`).
-- 왜 이렇게 설계했는지: `docs/REFERENCE_REVIEW.md`(awesome-ai-agents 검토)
+```bash
+labtrace --home labhome chat
+```
+
+| 이렇게 물으면 | 에이전트가 고르는 도구 |
+|---|---|
+| "m2 어디 있었지?" / "프로브 교체 언제였지" / "랩미팅 PPT에서 재확인 찾아줘" | 찾기(`find`) |
+| "m2 고치면 어디 바뀌어?" | 고칠 곳(`where_to_fix`) |
+| "m2 배치를 A1로 바꾸면?" | 정정 미리 보기(저장 안 함, 최신 승인본 기준) |
+| "쿠키 실험 정리해줘" / "이번 주 일정 정리해줘" | 실험 정리 / 일정 정리 |
+
+- **기본은 규칙 기반**: 언어모델 없이, DB에 있는 실험 이름·측정 ID·배치·배합 어휘로 질문을 해석합니다. 답의 첫 줄(`🔎 해석: …`)에 어떤 도구를 어떤 인자로 불렀는지 항상 보여 주므로, 잘못 해석했으면 바로 알 수 있습니다.
+- 모든 단어가 일치하는 결과가 없으면 **부분 일치**로 다시 찾고, 그 사실을 답에 표시합니다. 해석이 모호하면(예: "실험 정리해줘"인데 실험이 2개) 되묻습니다.
+- **선택: 로컬 LLM 보조** — PC에 Ollama나 LM Studio(OpenAI 호환)가 있으면, 규칙으로 해석이 약할 때만 **도구 선택**을 맡깁니다. 수치·문장은 여전히 labtrace 코드가 만듭니다. 주소는 `localhost/127.0.0.1/::1`만 허용하고, 시스템 프록시를 거치지 않습니다.
+
+```bash
+labtrace --home labhome llm --ollama 모델이름 --test
+```
+
+- 질문은 `labhome/agent_log.jsonl`에 기록됩니다(PC 안). 끄려면 `labtrace --home labhome llm --no-log`.
+- ⚠ 확인 범위: 외부 연결이 없다는 것은 테스트(`tests/test_agent.py::test_no_non_loopback_connections`)로 확인했습니다. **Windows 실행과 실제 Ollama/LM Studio 연결은 이 개발 환경에서 실행하지 못했습니다**(가짜 로컬 서버로만 확인).
 
 ## 요구 사항
 - Python 3.10+ (3.13에서 검증), `python-pptx`(덱 생성), `pytest`(테스트). 그 외는 표준 라이브러리(SQLite, http.server).
@@ -199,3 +212,28 @@ fixtures/       합성 CSV·설계 카드·진행표 (쿠키 경도, 한천 겔 
 tests/          합격 시험·실패 시험
 docs/           DECISIONS.md(판단 기록) · VERIFICATION.md(검증 표) · REFERENCE_REVIEW.md(참고 시스템 검토)
 ```
+
+## 선택: MCP 서버 (v0.4) — ⚠ 외부 전송 주의
+**개인 자료라면 위의 로컬 에이전트를 쓰세요.** MCP로 Claude 데스크톱 등 외부 모델에 연결하면 도구 결과가 **그 모델 제공자에게 전송됩니다.**
+
+MCP 클라이언트(예: Claude 데스크톱, Claude Code)에 연결하면 이렇게 물을 수 있습니다.
+- "m2 어디 있었지?" → `find`
+- "m2 배치를 A1로 고치면 뭐가 바뀌어?" → `preview_correction`(저장 안 함)
+- "쿠키 실험 정리해 줘" / "이번 주 일정 정리해 줘" → `brief_experiment` / `brief_schedule`
+
+수치·위치·정리 내용은 labtrace 코드가 만들고, 언어모델은 그것을 말로 옮기기만 합니다.
+
+```bash
+python -m labtrace --home labhome mcp-serve --allow-exp cookie
+```
+
+- **읽기 전용**: 도구 6개(find, where_to_fix, preview_correction, brief_experiment, brief_schedule, list_experiments)는 모두 읽기 전용입니다. 승인·정정·발행·반입은 MCP로 할 수 없고, 연구자가 CLI나 웹에서 직접 합니다.
+- ⚠ **데이터 전송**: 도구 결과는 연결한 클라이언트와 **그 모델 제공자에게 전달됩니다.** 미공개 데이터는 `--allow-exp`로 범위를 좁히세요. 실험에 연결되지 않은 폴더 자료는 `--include-unlinked-folders`를 줄 때만 노출됩니다.
+- **클라이언트 설정 예시**: 아래 명령은 **이 세션에서 실행해 확인하지 않았습니다.** 각 클라이언트 문서를 확인하세요.
+
+```bash
+claude mcp add labtrace -- python -m labtrace --home /절대경로/labhome mcp-serve --allow-exp cookie
+```
+
+- 프로토콜 확인 근거: 공식 MCP Python SDK 2.3.0 클라이언트로 상호운용을 테스트했습니다(`tests/mcp_interop_client.py`).
+- 왜 이렇게 설계했는지: `docs/REFERENCE_REVIEW.md`(awesome-ai-agents 검토)

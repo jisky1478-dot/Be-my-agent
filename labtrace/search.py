@@ -125,6 +125,26 @@ def search(home, query: str, exp: str | None = None, kinds: list[str] | None = N
             "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
 
+def search_partial(home, words: list[str], min_match: int | None = None, **kw) -> dict:
+    """모든 단어 일치(AND)로 못 찾았을 때: 단어별로 찾아 '일치한 단어 수'로 순위를 매긴다(부분 일치임을 표시)."""
+    t0 = time.perf_counter()
+    words = [w for w in words if w.strip()]
+    need = min_match or max(1, (len(words) + 1) // 2)
+    merged = {}
+    for w in words:
+        for d in search(home, w, limit=1000, **kw)["results"]:
+            key = (d["kind"], d["exp"], d["where"], d["text"])
+            m = merged.setdefault(key, {**d, "matched": []})
+            if w not in m["matched"]:
+                m["matched"].append(w)
+    out = [d for d in merged.values() if len(d["matched"]) >= need]
+    out.sort(key=lambda d: (-len(d["matched"]), KINDS.index(d["kind"])))
+    for d in out:
+        d["where"] = f"{d['where']} · 부분 일치 {len(d['matched'])}/{len(words)}({', '.join(d['matched'])})"
+    return {"query": " ".join(words) + " (부분 일치)", "count": len(out), "results": out[:20],
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1), "partial": True}
+
+
 def to_text(res: dict) -> str:
     L = [f"검색 '{res['query']}': {res['count']}건 ({res['elapsed_ms']} ms)"]
     for d in res["results"]:
