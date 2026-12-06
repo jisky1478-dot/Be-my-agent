@@ -22,8 +22,12 @@
 ## PC에서 한국어로 묻기: 로컬 에이전트 (v0.5) ★
 개인 연구 자료는 PC 밖으로 나가지 않아야 합니다. v0.5의 에이전트는 **이 PC 안에서만** 질문을 해석하고 답합니다.
 
-**실행(Windows)**: `run_labtrace.bat`을 더블클릭 → 브라우저에 `http://127.0.0.1:8765/agent`가 열립니다. (macOS/Linux: `./run_labtrace.sh`)
-자료 폴더는 기본적으로 이 파일 옆 `labhome`이며, 환경변수 `LABTRACE_HOME`으로 바꿀 수 있습니다.
+**실행(Windows)**
+1. Python 3.10 이상 설치(python.org, 설치 화면에서 **"Add python.exe to PATH"** 체크).
+2. 처음 시험: `run_demo.bat` 더블클릭 → 합성 데이터로 `labhome_demo`를 만들고 브라우저에 `http://127.0.0.1:8765/agent`가 열립니다.
+3. 실제 사용: `run_labtrace.bat` 더블클릭(자료 폴더 기본값: 이 파일 옆 `labhome`, 환경변수 `LABTRACE_HOME`으로 변경).
+- 검은 창은 서버입니다. **창을 닫으면 에이전트가 꺼집니다.** 오류가 나면 창이 멈춰 메시지를 보여 줍니다.
+- macOS/Linux: `./run_labtrace.sh`
 
 ```bash
 pip install .

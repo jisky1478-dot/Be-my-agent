@@ -298,3 +298,44 @@ def test_cli_ask_one_shot(demo, capsys):
     main(["--home", str(demo.path), "ask", "쿠키", "실험", "정리해줘", "--today", "2026-12-07"])
     out = capsys.readouterr().out
     assert "brief_experiment" in out and "쿠키" in out
+
+
+def test_serve_opens_browser_after_bind_and_handles_busy_port(demo, monkeypatch):
+    import time
+    import webbrowser
+    from labtrace import web
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url))
+    busy = socket.socket(); busy.bind(("127.0.0.1", 0)); busy.listen(1); port = busy.getsockname()[1]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            assert web.serve(demo, port, open_browser=True) == 1   # 이미 사용 중 → 안내 후 종료(브라우저는 기존 주소로)
+        assert "이미 켜져" in out.getvalue() and opened == [f"http://127.0.0.1:{port}/agent"]
+    finally:
+        busy.close()
+    opened.clear()
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    t = threading.Thread(target=lambda: web.serve(demo, port, open_browser=True), daemon=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        t.start()
+        for _ in range(50):
+            if opened:
+                break
+            time.sleep(0.05)
+    assert opened == [f"http://127.0.0.1:{port}/agent"]
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    assert "labtrace 에이전트" in op.open(opened[0]).read().decode()
+
+
+def test_empty_home_agent_page_explains_next_step(tmp_path):
+    from labtrace.db import Home
+    from labtrace.web import agent_page
+    assert "run_demo.bat" in agent_page(Home(tmp_path / "empty"))
+
+
+def test_windows_launchers_are_ascii_crlf():
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    for n in ("run_labtrace.bat", "run_demo.bat"):
+        b = (root / n).read_bytes()
+        assert b.isascii() and b"\r\n" in b and b.count(b"\n") == b.count(b"\r\n"), n

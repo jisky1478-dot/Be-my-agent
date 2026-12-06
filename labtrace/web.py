@@ -167,6 +167,9 @@ def agent_page(home):
     b = [f"<p>모든 처리는 <b>이 PC 안에서만</b> 합니다. 모드: {mode}. 예시는 '도움말'.</p>",
          "<form method='post' action='/ask'><input name='q' size='70' autofocus placeholder='예: m2 어디 있었지? / 쿠키 실험 정리해줘 / 이번 주 일정'> "
          "<button>묻기</button></form>"]
+    if not experiments.list_experiments(home) and not folder_index.list_sources(home):
+        b.append("<p class='bad'>아직 등록된 자료가 없습니다. 시험해 보려면 창을 닫고 <b>run_demo.bat</b>(합성 데이터)을 실행하세요. "
+                 "실제 폴더는 <code>python -m labtrace --home labhome index \"폴더 경로\" --link-exp 실험ID</code>로 색인합니다.</p>")
     for q, a in reversed(CHAT[-20:]):
         b.append(f"<div style='margin-top:1.2em'><b>질문</b> {escape(q)}<pre style='white-space:pre-wrap;background:#f6f6f6;padding:.6em'>{escape(a)}</pre></div>")
     return page("labtrace 에이전트", "".join(b))
@@ -252,8 +255,24 @@ class H(BaseHTTPRequestHandler):
         pass
 
 
-def serve(home, port=8765):
+def serve(home, port=8765, open_browser=False):
+    import threading
+    import webbrowser
+    url = f"http://127.0.0.1:{port}/agent"
     H.home = home
-    srv = HTTPServer(("127.0.0.1", port), H)
-    print(f"http://127.0.0.1:{port}/agent  (이 PC에서만 접속 가능 · Ctrl+C로 종료)")
-    srv.serve_forever()
+    try:
+        srv = HTTPServer(("127.0.0.1", port), H)
+    except OSError as e:  # 포트 사용 중: 이미 켜져 있을 가능성이 큼
+        print(f"포트 {port}을(를) 열 수 없습니다({e}). labtrace가 이미 켜져 있다면 브라우저에서 {url} 을 여세요. "
+              f"다른 프로그램이 쓰고 있다면 --port 8766 처럼 바꾸세요.")
+        if open_browser:
+            webbrowser.open(url)
+        return 1
+    print(f"{url}  (이 PC에서만 접속 가능 · 이 창을 닫거나 Ctrl+C로 종료)", flush=True)
+    if open_browser:  # 서버가 포트를 연 뒤에 브라우저를 연다
+        threading.Timer(0.3, webbrowser.open, [url]).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0

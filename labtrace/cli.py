@@ -147,6 +147,7 @@ def main(argv=None):
     sp.add_parser("verify", help="원본·승인본 무결성")
     s = sp.add_parser("reproduce", help="승인본 재현 검증"); s.add_argument("id")
     s = sp.add_parser("serve", help="웹 UI"); s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--open", action="store_true", help="서버가 켜진 뒤 브라우저 열기")
     a = ap.parse_args(argv)
     home = Home(a.home)
     try:
@@ -296,7 +297,7 @@ def main(argv=None):
             r = versions.reproduce(home, a.id); _p(r); return 0 if r["ok"] else 2
         elif a.cmd == "serve":
             from .web import serve
-            serve(home, a.port)
+            return serve(home, a.port, a.open)
     except (versions.ApprovalError, ValueError, KeyError, OSError) as e:
         print(f"거부됨: {e}", file=sys.stderr)
         return 1
