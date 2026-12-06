@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import json
 import os
 import sys
@@ -108,6 +109,7 @@ def run_url(base: str, expect: str) -> None:
     check(h.get("status") == "ok" and h.get("indexed_files", 0) >= 4, "/health 응답·데모 색인", json.dumps(h, ensure_ascii=False))
     st = get_json(base + "/api/state")
     check(st.get("version") == h.get("version"), "화면 버전 = 패키지 버전", st.get("version", ""))
+    demo_sha = ""
     rec = get_json(base + "/api/recent")["items"]
     ppt = [x for x in rec if x["badge"] == "PPTX"]
     if check(bool(ppt), "데모 PPT가 자료함에 있음"):
@@ -115,6 +117,7 @@ def run_url(base: str, expect: str) -> None:
         t0 = time.time()
         html = ppt_preview(base, fid)
         check_render(base, html, expect)
+        demo_sha = (re.search(r"sha=([0-9a-f]{64})", html) or [None, ""])[1]
         print(f"   (미리 보기 응답 {time.time() - t0:.1f}초 — 빌드 때 미리 변환했으면 1초 미만이어야 함)")
     cal = get_json(base + "/api/calendar?ym=2026-11")
     check(cal["days"].get("2026-11-18", {}).get("kinds") == {"PDF": 1}, "캘린더 API(2026-11-18 PDF 1)")
@@ -125,7 +128,12 @@ def run_url(base: str, expect: str) -> None:
     check(up.get("status") in ("추가됨", "이미 있음"), "컨테이너에 한글 이름 PPT 업로드", json.dumps(up, ensure_ascii=False))
     if up.get("file_id"):
         t0 = time.time()
-        check_render(base, ppt_preview(base, up["file_id"]), expect)
+        html2 = ppt_preview(base, up["file_id"])
+        check_render(base, html2, expect)
+        if expect == "render":
+            new_sha = (re.search(r"sha=([0-9a-f]{64})", html2) or [None, ""])[1]
+            check(bool(new_sha) and new_sha != demo_sha, "새 파일은 캐시가 아닌 새 변환으로 열림(데모와 다른 해시)",
+                  f"{demo_sha[:8]} → {new_sha[:8]}")
         print(f"   (처음 보는 파일의 실행 중 변환·미리 보기 {time.time() - t0:.1f}초)")
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
     req = urllib.request.Request(base + "/mcp", data=body, method="POST",
