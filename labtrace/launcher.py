@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 import traceback
 import urllib.request
 import zlib
@@ -35,6 +36,24 @@ def default_home() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support" / "labtrace"
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "labtrace"
+
+
+def _make_local_server():
+    from http.server import HTTPServer
+    import socket
+
+    class LocalServer(HTTPServer):
+        """Windows에서는 SO_REUSEADDR가 '이미 쓰는 포트에 또 붙기'를 허용하므로 끄고 독점 바인드를 쓴다."""
+        allow_reuse_address = not sys.platform.startswith("win")
+
+        def server_bind(self):
+            if sys.platform.startswith("win") and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+    return LocalServer
+
+
+LocalServer = _make_local_server()
 
 
 def ping(port: int, timeout=0.6) -> dict | None:
@@ -105,7 +124,7 @@ def _notify_error(msg: str):
 
 
 def run_app(home_path: Path, port: int | None = None, window=True) -> int:
-    """이미 켜져 있으면 창만 열고, 아니면 빈 포트에 서버를 켠다."""
+    """빈 포트에 서버를 켠다. 같은 버전이 이미 켜져 있으면 창만 열고, 예전 버전이면 끄고 다시 켠다."""
     home_path = Path(home_path)
     home_path.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None or sys.stderr is None:  # pythonw: 콘솔이 없으므로 기록 파일로
@@ -114,35 +133,35 @@ def run_app(home_path: Path, port: int | None = None, window=True) -> int:
     try:
         ports = [port] if port else list(PORTS)
         from .web import CODE_ROOT, __version__
-        for p in ports:
-            info = ping(p)
-            if not info:
-                continue
-            if info.get("version") == __version__ and info.get("root") == CODE_ROOT:
-                if window:
-                    open_window(f"http://127.0.0.1:{p}/")
-                print(f"이미 켜져 있음: http://127.0.0.1:{p}/")
-                return 0
-            # 다른 버전(또는 다른 폴더의 labtrace)이 켜져 있음 → 끄고 새 버전으로 다시 켠다
-            print(f"예전 labtrace(v{info.get('version')}, {info.get('root', '위치 모름')})를 끄고 v{__version__}로 다시 켭니다.")
-            if not stop_server(p):
-                raise OSError(f"예전 labtrace(포트 {p})를 끄지 못했습니다. 그 창의 ⏻ 버튼으로 끄거나 PC를 다시 시작한 뒤 실행하세요.")
-        from http.server import HTTPServer
         from .db import Home
         from . import web
         web.H.home = Home(home_path)
-        import time
+        # 빠른 시작: 먼저 포트를 열어 본다. 이미 쓰이는 포트에만 '누구인지' 묻는다.
+        # (Windows에서는 아무도 없는 포트에 연결을 시도하면 거절까지 약 2초씩 걸릴 수 있어, 빈 포트에는 묻지 않는다.)
         srv, used = None, None
-        for attempt in range(12):  # 방금 끈 예전 서버가 포트를 놓을 때까지 잠시 재시도
-            for p in ports:
+        for p in ports:
+            for attempt in range(12):
                 try:
-                    srv, used = HTTPServer(("127.0.0.1", p), web.H), p
+                    srv, used = LocalServer(("127.0.0.1", p), web.H), p
                     break
                 except OSError:
-                    continue
+                    pass
+                info = ping(p)
+                if info is None:
+                    if attempt < 2:      # 방금 꺼진 서버가 포트를 놓는 중일 수 있음
+                        time.sleep(0.25)
+                        continue
+                    break                # 다른 프로그램이 쓰는 포트 → 다음 포트
+                if info.get("version") == __version__ and info.get("root") == CODE_ROOT:
+                    if window:
+                        open_window(f"http://127.0.0.1:{p}/")
+                    print(f"이미 켜져 있음: http://127.0.0.1:{p}/")
+                    return 0
+                print(f"예전 labtrace(v{info.get('version')}, {info.get('root', '위치 모름')})를 끄고 v{__version__}로 다시 켭니다.")
+                if not stop_server(p):
+                    raise OSError(f"예전 labtrace(포트 {p})를 끄지 못했습니다. 그 창의 ⏻ 버튼으로 끄거나 PC를 다시 시작한 뒤 실행하세요.")
             if srv is not None:
                 break
-            time.sleep(0.25)
         if srv is None:
             raise OSError(f"사용할 수 있는 포트가 없습니다({ports[0]}~{ports[-1]}).")
         url = f"http://127.0.0.1:{used}/"

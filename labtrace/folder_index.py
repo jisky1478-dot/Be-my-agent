@@ -335,6 +335,74 @@ def add_source(home, folder, exp: str | None = None, managed: bool = False) -> i
     return cur.lastrowid
 
 
+def _index_one(home, src, root: Path, p: Path, rep: dict) -> str | None:
+    """파일 하나를 색인(바뀐 경우만). 반환: 색인 대상이면 상대 경로, 건너뛰면 None."""
+    if not p.is_file():
+        return None
+    rel = p.relative_to(root).as_posix()
+    if p.name.startswith(("~$", ".")) or any(part.startswith(".") for part in p.relative_to(root).parts):
+        rep["skipped"] += 1
+        return None
+    ext = p.suffix.lower()
+    if ext not in SUPPORTED and ext not in KNOWN_UNSUPPORTED:
+        rep["skipped"] += 1
+        return None
+    st = p.stat()
+    old = home.one("SELECT * FROM ext_files WHERE source_id=? AND relpath=?", (src["id"], rel))
+    if old and old["size"] == st.st_size and old["mtime"] == st.st_mtime and old["status"] != "삭제됨":
+        rep["unchanged"] += 1
+        return rel
+    digest = sha256_file(p)
+    if old and old["sha256"] == digest and old["status"] != "삭제됨":
+        home.x("UPDATE ext_files SET mtime=?, size=? WHERE id=?", (st.st_mtime, st.st_size, old["id"]))
+        rep["unchanged"] += 1
+        return rel
+    kind = SUPPORTED.get(ext, "미지원")
+    chunks, status, msg = [], "색인됨", ""
+    if ext in KNOWN_UNSUPPORTED:
+        status, msg = "미지원 형식", KNOWN_UNSUPPORTED[ext]
+        rep["unsupported"].append(rel)
+    else:
+        try:
+            chunks = {"엑셀": read_xlsx, "PPT": read_pptx, "PDF": read_pdf}[kind](p)
+            if kind == "PDF" and not any(not c["text"].startswith("(") for c in chunks):
+                chunks, status, msg = [], NO_TEXT, NO_TEXT_MSG
+                rep["failed"].append(f"{rel}: {msg}")
+        except Exception as e:  # 손상·암호화 파일 등
+            status, msg = "읽기 실패", f"{type(e).__name__}: {e}"[:300]
+            rep["failed"].append(f"{rel}: {msg}")
+    dh = date_hint(rel, st.st_mtime)
+    if old:
+        fid = old["id"]
+        home.x("UPDATE ext_files SET kind=?, size=?, mtime=?, sha256=?, status=?, message=?, scanned_at=?, date_hint=?, n_chunks=? WHERE id=?",
+               (kind, st.st_size, st.st_mtime, digest, status, msg, now_iso(), dh, len(chunks), fid))
+        home.x("DELETE FROM ext_chunks WHERE file_id=?", (fid,))
+        if status == "색인됨":
+            rep["updated"].append(rel)
+    else:
+        cur = home.x("INSERT INTO ext_files(source_id,relpath,kind,size,mtime,sha256,status,message,scanned_at,date_hint,n_chunks)"
+                     " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                     (src["id"], rel, kind, st.st_size, st.st_mtime, digest, status, msg, now_iso(), dh, len(chunks)))
+        fid = cur.lastrowid
+        if status == "색인됨":
+            rep["new"].append(rel)
+    home.conn.executemany("INSERT INTO ext_chunks VALUES(?,?,?,?,?)",
+                          [(fid, i, c["loc"], c["text"], _search_text(rel, c, kind)) for i, c in enumerate(chunks)])
+    home.conn.commit()
+    return rel
+
+
+def index_file(home, source_id: int, path: Path) -> dict:
+    """끌어다 놓은 파일 하나만 색인한다(폴더 전체를 다시 훑지 않음 → 파일 수가 늘어도 추가 시간이 일정)."""
+    init(home)
+    src = home.one("SELECT * FROM sources WHERE id=?", (source_id,))
+    rep = {"new": [], "updated": [], "unchanged": 0, "removed": [], "failed": [], "unsupported": [], "skipped": 0}
+    root = Path(src["path"])
+    _index_one(home, src, root, Path(path), rep)
+    home.x("UPDATE sources SET last_scan_at=? WHERE id=?", (now_iso(), source_id))
+    return rep
+
+
 def scan(home, source_id: int | None = None) -> dict:
     init(home)
     t0 = time.perf_counter()
@@ -349,57 +417,9 @@ def scan(home, source_id: int | None = None) -> dict:
         for p in sorted(root.rglob("*")):
             if not p.is_file():
                 continue
-            rel = p.relative_to(root).as_posix()
-            if p.name.startswith(("~$", ".")) or any(part.startswith(".") for part in p.relative_to(root).parts):
-                rep["skipped"] += 1
-                continue
-            ext = p.suffix.lower()
-            if ext not in SUPPORTED and ext not in KNOWN_UNSUPPORTED:
-                rep["skipped"] += 1
-                continue
-            seen.add(rel)
-            st = p.stat()
-            old = home.one("SELECT * FROM ext_files WHERE source_id=? AND relpath=?", (src["id"], rel))
-            if old and old["size"] == st.st_size and old["mtime"] == st.st_mtime and old["status"] != "삭제됨":
-                rep["unchanged"] += 1
-                continue
-            digest = sha256_file(p)
-            if old and old["sha256"] == digest and old["status"] != "삭제됨":
-                home.x("UPDATE ext_files SET mtime=?, size=? WHERE id=?", (st.st_mtime, st.st_size, old["id"]))
-                rep["unchanged"] += 1
-                continue
-            kind = SUPPORTED.get(ext, "미지원")
-            chunks, status, msg = [], "색인됨", ""
-            if ext in KNOWN_UNSUPPORTED:
-                status, msg = "미지원 형식", KNOWN_UNSUPPORTED[ext]
-                rep["unsupported"].append(rel)
-            else:
-                try:
-                    chunks = {"엑셀": read_xlsx, "PPT": read_pptx, "PDF": read_pdf}[kind](p)
-                    if kind == "PDF" and not any(not c["text"].startswith("(") for c in chunks):
-                        chunks, status, msg = [], NO_TEXT, NO_TEXT_MSG
-                        rep["failed"].append(f"{rel}: {msg}")
-                except Exception as e:  # 손상·암호화 파일 등
-                    status, msg = "읽기 실패", f"{type(e).__name__}: {e}"[:300]
-                    rep["failed"].append(f"{rel}: {msg}")
-            dh = date_hint(rel, st.st_mtime)
-            if old:
-                fid = old["id"]
-                home.x("UPDATE ext_files SET kind=?, size=?, mtime=?, sha256=?, status=?, message=?, scanned_at=?, date_hint=?, n_chunks=? WHERE id=?",
-                       (kind, st.st_size, st.st_mtime, digest, status, msg, now_iso(), dh, len(chunks), fid))
-                home.x("DELETE FROM ext_chunks WHERE file_id=?", (fid,))
-                if status == "색인됨":
-                    rep["updated"].append(rel)
-            else:
-                cur = home.x("INSERT INTO ext_files(source_id,relpath,kind,size,mtime,sha256,status,message,scanned_at,date_hint,n_chunks)"
-                             " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                             (src["id"], rel, kind, st.st_size, st.st_mtime, digest, status, msg, now_iso(), dh, len(chunks)))
-                fid = cur.lastrowid
-                if status == "색인됨":
-                    rep["new"].append(rel)
-            home.conn.executemany("INSERT INTO ext_chunks VALUES(?,?,?,?,?)",
-                                  [(fid, i, c["loc"], c["text"], _search_text(rel, c, kind)) for i, c in enumerate(chunks)])
-            home.conn.commit()
+            rel = _index_one(home, src, root, p, rep)
+            if rel:
+                seen.add(rel)
         for r in home.q("SELECT id, relpath FROM ext_files WHERE source_id=? AND status!='삭제됨'", (src["id"],)):
             if r["relpath"] not in seen:
                 home.x("UPDATE ext_files SET status='삭제됨', message='원본 폴더에서 사라짐(색인 기록은 보존)', scanned_at=? WHERE id=?",

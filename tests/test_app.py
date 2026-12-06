@@ -349,3 +349,59 @@ def test_run_app_replaces_old_version(tmp_path, monkeypatch):
     assert not to.is_alive()
     req(f"http://127.0.0.1:{port}/api/shutdown", b"", {"X-Labtrace": "1"}, "POST")
     t.join(5)
+
+
+def test_fast_start_does_not_probe_free_ports(tmp_path, monkeypatch):
+    """빠른 시작: 빈 포트에는 '누구냐' 연결을 시도하지 않는다(Windows에서 빈 포트 연결 시도는 느림)."""
+    from labtrace import launcher
+    monkeypatch.setenv("LABTRACE_NO_WINDOW", "1")
+    calls = []
+    real_ping = launcher.ping
+    monkeypatch.setattr(launcher, "ping", lambda p, timeout=0.6: calls.append(p) or real_ping(p, timeout))
+    import socket
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    t = threading.Thread(target=launcher.run_app, args=(tmp_path / "h", port, False), daemon=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        t.start()
+        for _ in range(100):
+            if real_ping(port):
+                break
+            time.sleep(0.05)
+    assert calls == []
+    req(f"http://127.0.0.1:{port}/api/shutdown", b"", {"X-Labtrace": "1"}, "POST")
+    t.join(5)
+
+
+def test_port_used_by_other_program_moves_to_next(tmp_path, monkeypatch):
+    from labtrace import launcher
+    monkeypatch.setenv("LABTRACE_NO_WINDOW", "1")
+    import socket
+    other = socket.socket(); other.bind(("127.0.0.1", 0)); other.listen(1)   # labtrace가 아닌 프로그램
+    p1 = other.getsockname()[1]
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p2 = s.getsockname()[1]; s.close()
+    monkeypatch.setattr(launcher, "PORTS", [p1, p2])
+    t = threading.Thread(target=launcher.run_app, args=(tmp_path / "h", None, False), daemon=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        t.start()
+        for _ in range(100):
+            if launcher.ping(p2, 0.2):
+                break
+            time.sleep(0.05)
+    assert launcher.ping(p2)["app"] == "labtrace"
+    other.close()
+    req(f"http://127.0.0.1:{p2}/api/shutdown", b"", {"X-Labtrace": "1"}, "POST")
+    t.join(5)
+
+
+def test_upload_indexes_only_new_file_and_rescan_keeps_all(empty, monkeypatch):
+    from labtrace import folder_index, library
+    for i in range(5):
+        library.store_upload(empty, f"f{i}.pptx", PPTX.read_bytes())
+    reads = []
+    real = folder_index.read_pptx
+    monkeypatch.setattr(folder_index, "read_pptx", lambda p: reads.append(p.name) or real(p))
+    library.store_upload(empty, "new.pptx", PPTX.read_bytes())
+    assert reads == ["new.pptx"]                       # 기존 5개는 다시 읽지 않음
+    rep = folder_index.scan(empty)                      # 전체 다시 색인해도 기록이 '삭제됨'이 되지 않음
+    assert rep["removed"] == [] and rep["unchanged"] == 6
+    assert {r["status"] for r in empty.q("SELECT status FROM ext_files")} == {"색인됨"}

@@ -85,7 +85,7 @@ def store_upload(home, relpath: str, data: bytes, mtime: float | None = None, ex
             except (OSError, OverflowError, ValueError):
                 pass
     sid = folder_index.add_source(home, root, None if folder == UNSORTED else folder, managed=True)
-    folder_index.scan(home, sid)
+    folder_index.index_file(home, sid, dest)   # 방금 넣은 파일만 색인(폴더 전체를 다시 훑지 않음)
     relp = dest.relative_to(root).as_posix()
     f = home.one("SELECT id, status, message, n_chunks FROM ext_files WHERE source_id=? AND relpath=?", (sid, relp))
     if f and f["status"] == folder_index.NO_TEXT:
