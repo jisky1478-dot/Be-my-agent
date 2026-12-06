@@ -240,6 +240,10 @@ class H(BaseHTTPRequestHandler):
             return self._json(app.state(self.home, remote=bool(self.remote), readonly=bool(self.readonly_web)))
         if path == "/api/ask":
             return self._json(app.ask(self.home, q.get("q", "")))
+        if path == "/api/period":
+            return self._json(app.period_summary(self.home, q))
+        if path == "/api/whatif":
+            return self._json(app.whatif_sim(self.home, q))
         if path == "/api/preview":
             return self._json(preview.render(self.home, q))
         if path == "/api/file":   # 색인된 PDF만 (브라우저 내장 PDF 보기용)
@@ -433,7 +437,7 @@ class H(BaseHTTPRequestHandler):
         pass
 
 
-def make_cloud_handler(home, readonly_web: bool = True, allow_exps=None,
+def make_cloud_handler(home, readonly_web: bool = False, allow_exps=None,
                        include_unlinked: bool = False, api_key: str | None = None):
     """원격·컨테이너 배포용 HTTP 핸들러 서브클래스를 생성한다(기본 H 클래스 전역 상태를 오염시키지 않음)."""
     from .mcp_server import Server
@@ -447,14 +451,14 @@ def make_cloud_handler(home, readonly_web: bool = True, allow_exps=None,
     })
 
 
-def serve_cloud(home, host: str = "0.0.0.0", port: int = 8000, readonly_web: bool = True,
+def serve_cloud(home, host: str = "0.0.0.0", port: int = 8000, readonly_web: bool = False,
                 allow_exps=None, include_unlinked: bool = False, api_key: str | None = None):
     """Be My Agent 빌더·클라우드 배포용 통합 서버(Streamable HTTP MCP `/mcp` + 웹 탐색기 `/` + `/health`)."""
     from http.server import ThreadingHTTPServer
     handler = make_cloud_handler(home, readonly_web=readonly_web, allow_exps=allow_exps,
                                  include_unlinked=include_unlinked, api_key=api_key)
     srv = ThreadingHTTPServer((host, port), handler)
-    mode = "읽기 전용" if readonly_web else "쓰기 허용"
+    mode = "읽기 전용" if readonly_web else "자료 추가 허용"
     print(f"labtrace 배포 서버 시작: http://{host}:{port}/  |  MCP: http://{host}:{port}/mcp  |  웹: {mode}", flush=True)
     try:
         srv.serve_forever()

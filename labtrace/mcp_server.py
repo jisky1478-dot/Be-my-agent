@@ -64,12 +64,17 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "experiment": {"type": "string"}, "today": {"type": "string", "description": "기준일 YYYY-MM-DD(생략 시 서버 기준일)"}},
          "required": ["experiment"], "additionalProperties": False}},
-    {"name": "brief_schedule", "title": "일정 정리",
-     "description": "기간 안의 작업·회의를 실험별로 정리(기한 경과는 기간 밖이어도 포함). "
+    {"name": "brief_schedule", "title": "기간 일정·내용 정리",
+     "description": "기간(from~to 또는 week) 안의 작업·회의 일정을 정리하며, include_content=true이면 해당 기간의 실험 노트(PDF)·발표(PPT)·엑셀·실험 수치 핵심 내용도 종합 정리한다. "
                     "today는 사용자가 특정 기준일을 명시했을 때만 넣고 평소에는 생략한다.",
      "inputSchema": {"type": "object", "properties": {
          "week": {"type": "string", "enum": ["this", "next", "last"]},
-         "from": {"type": "string"}, "to": {"type": "string"}, "today": {"type": "string"}},
+         "from": {"type": "string", "description": "시작일 YYYY-MM-DD"},
+         "to": {"type": "string", "description": "종료일 YYYY-MM-DD"},
+         "today": {"type": "string"},
+         "include_content": {"type": "boolean", "description": "true이면 기간 내 문서(PDF·PPT·엑셀)·실험 결과·정정 내용까지 종합 요약"},
+         "query": {"type": "string", "description": "선택: 기간 내 특정 주제·키워드 필터"},
+         "experiment": {"type": "string", "description": "선택: 특정 실험 ID 필터"}},
          "additionalProperties": False}},
     {"name": "list_experiments", "title": "실험 목록",
      "description": "노출 허용된 실험과 최신 승인본/초안, 열린 알림 수.",
@@ -141,11 +146,26 @@ class Server:
         return b["markdown"], None
 
     def t_brief_schedule(self, a):
+        if a.get("experiment"):
+            self._need_exp(a["experiment"])
         on = self._day(a.get("today")) or versions.today()
         if a.get("from"):
             st, en = date.fromisoformat(a["from"]), date.fromisoformat(a.get("to") or a["from"])
         else:
             st, en = brief_mod.week_range(on, a.get("week", "this"))
+        if a.get("include_content"):
+            b = brief_mod.period_content_brief(
+                self.home, st, en, query=a.get("query"), exp=a.get("experiment"),
+                allow=self.allow, include_unlinked=(self.allow is None or self.include_unlinked), on=on,
+            )
+            return b["markdown"], {
+                "citations": b["citations"],
+                "doc_count": b["doc_count"],
+                "exp_count": b["exp_count"],
+                "task_count": b["task_count"],
+                "start": b["start"],
+                "end": b["end"],
+            }
         b = brief_mod.schedule_brief(self.home, st, en, on, allow=self.allow)
         return b["markdown"], None
 

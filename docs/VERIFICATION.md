@@ -1,5 +1,15 @@
 # 검증 기록
 
+## v0.8.1 — UX/UI 전면 개편 · 구간별 문서 내용 종합 정리 · 에이전트 워크스페이스 (2026-12-06)
+**사용자 피드백 5건 해결**:
+1. **맨 처음 화면(홈) 이동 부재** → 상단 브랜드 로고(`#btn-home`), `홈` 탭(`#tab-home`), 각 작업 패널 내 `← 홈` 버튼 추가.
+2. **자료 추가 버튼 부재** → `cloud-serve` 기본값을 `readonly_web=False`로 전환해 `+ 자료 추가`(`#b-add`) 및 드래그앤드롭 색인(`/api/upload`)을 기본 활성화(원격 보안이 필요한 `/api/shutdown`·`/api/open`·`/api/open-library`는 여전히 403 차단, 읽기 전용 강제는 `--readonly-web` 옵션으로 분리).
+3. **존재 이유가 모호한 상단 하드코딩 칩(`다음 주 마감`, `지난 주 일정`, `쿠키 경도`, `한천 겔`) 제거** → 상단 잡동사니 칩을 전면 제거하고 목적 중심 5개 탭(`홈`, `에이전트 대화`, `구간 내용 정리`, `영향 · 시뮬레이션`, `자료함`)으로 재설계.
+4. **자료 찾기 외 에이전트 기능·일정 구간 내용 정리 부재** → `brief.period_content_brief()` 및 MCP `brief_schedule(..., include_content=True)` 확장으로 지정 기간의 **PDF·PPT·엑셀 문서 본문 + 실험 수치/정정 + 특이사항**을 한 번에 종합 요약하고 근거 미리보기를 자동 연결. 멀티턴 **에이전트 대화**(`#sec-agent`), 전용 **구간 내용 종합 정리** 빌더(`#sec-period`, `/api/period`), 노코드 **오류 영향 · What-if 시뮬레이터**(`#sec-impact`, `/api/whatif`) 추가.
+5. **UX/UI 개선** → 좌측 에이전트 작업 공간 + 우측 실시간 근거 미리보기(PPT 슬라이드·엑셀 행·보고서 차트·PDF 쪽 강조) 분할 레이아웃 적용, Chromium(Playwright) 4개 핵심 화면 검증(`pageerror`·`console.error` 0건).
+
+---
+
 ## v0.8 — Be My Agent 빌더 연동 · Streamable HTTP MCP · 데모 프리로드 (2026-12-06)
 명령: `LABTRACE_MCP_PYTHON=<venv>/bin/python pytest -q` → 전체 통과(`tests/test_cloud_mcp.py` 6개 추가 + 공식 MCP Python SDK 2.3.0 `stdio`·`Streamable HTTP` 양방향 상호운용 포함).
 

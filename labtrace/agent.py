@@ -182,13 +182,59 @@ def parse(text: str, vb: Vocab, on: date | None = None) -> Intent:
         args = {"row": rows[0]} if rows else {"batch": batches[0]}
         return Intent("where_to_fix", args)
 
+    # 명시적 날짜 구간(YYYY-MM-DD ~ YYYY-MM-DD) 정리/일정
+    m_range = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:~|부터|-|에서)\s*(\d{4}-\d{2}-\d{2})", t)
+    want_summary = bool(re.search(r"정리|요약|브리핑|내용|자료|문서|노트|발표|종합|현황", t))
+    only_sched = bool(re.search(r"일정|스케줄|마감|기한|데드라인", t)) and not bool(re.search(r"내용|자료|문서|노트|발표|종합", t))
+    if m_range and (want_summary or only_sched):
+        a_out = {"from": m_range.group(1), "to": m_range.group(2), "today": on.isoformat()}
+        if not only_sched:
+            a_out["include_content"] = True
+            if len(exps) == 1:
+                a_out["experiment"] = exps[0]
+        return Intent("brief_schedule", a_out)
+
+    # 월 단위 / 최근 N일·N주 / 전체 구간 내용 정리 (예: "11월 내용 정리해줘", "최근 2주 자료 요약", "전체 자료 내용 정리")
+    since_m, until_m = _month_range(t, on)
+    m_recent = re.search(r"최근\s*(\d+)\s*(일|주|달|개월)", t)
+    want_content_period = bool(re.search(r"정리|요약|브리핑|종합", t)) and (
+        bool(since_m) or bool(m_recent) or bool(re.search(r"지난\s*달|저번\s*달|이번\s*달|전체\s*(자료|내용|문서|기간)", t))
+        or bool(re.search(r"(이번\s*주|지난\s*주|저번\s*주).*(내용|자료|문서|노트|발표)", t))
+    )
+    if want_content_period:
+        from datetime import timedelta as _td
+        if since_m:
+            st_s, en_s = since_m, until_m
+        elif m_recent:
+            n_val, unit_s = int(m_recent.group(1)), m_recent.group(2)
+            days = n_val * (7 if unit_s == "주" else 30 if unit_s in ("달", "개월") else 1)
+            st_s, en_s = (on - _td(days=days)).isoformat(), on.isoformat()
+        elif re.search(r"지난\s*달|저번\s*달", t):
+            first_this = date(on.year, on.month, 1)
+            last_prev = first_this - _td(days=1)
+            st_s, en_s = date(last_prev.year, last_prev.month, 1).isoformat(), last_prev.isoformat()
+        elif re.search(r"이번\s*달", t):
+            end_m = date(on.year + (on.month == 12), (on.month % 12) + 1, 1) - _td(days=1)
+            st_s, en_s = date(on.year, on.month, 1).isoformat(), end_m.isoformat()
+        elif re.search(r"지난\s*주|저번\s*주", t):
+            from .brief import week_range
+            w1, w2 = week_range(on, "last")
+            st_s, en_s = w1.isoformat(), w2.isoformat()
+        elif re.search(r"이번\s*주", t):
+            from .brief import week_range
+            w1, w2 = week_range(on, "this")
+            st_s, en_s = w1.isoformat(), w2.isoformat()
+        else:
+            st_s, en_s = "2000-01-01", "2099-12-31"
+        a_out = {"from": st_s, "to": en_s, "today": on.isoformat(), "include_content": True}
+        if len(exps) == 1:
+            a_out["experiment"] = exps[0]
+        return Intent("brief_schedule", a_out)
+
     # 일정 정리
     if re.search(r"일정|스케줄|마감|기한|데드라인", t):
         if exps and re.search(r"실험", t) and not re.search(r"주|월|~|부터", t):
             return Intent("brief_experiment", {"experiment": exps[0]}, note="실험 정리에 일정이 포함됩니다.")
-        m = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:~|부터|-|에서)\s*(\d{4}-\d{2}-\d{2})", t)
-        if m:
-            return Intent("brief_schedule", {"from": m.group(1), "to": m.group(2), "today": on.isoformat()})
         week = "next" if re.search(r"다음\s*주|차주", t) else "last" if re.search(r"지난\s*주|저번\s*주", t) else "this"
         return Intent("brief_schedule", {"week": week, "today": on.isoformat()})
 

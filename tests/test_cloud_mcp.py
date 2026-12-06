@@ -238,3 +238,64 @@ def test_streamable_http_interop_with_official_sdk(preloaded_home):
         assert out["find_ok"] and out["where_ok"] and out["brief_exp_ok"] and out["brief_sched_ok"]
         assert "count.A" in out["preview_flagged"]
         assert "2026-07-28" in out["discover_versions"] and out["discover_tools_count"] == 6
+
+
+def test_cloud_default_allows_upload_and_has_home_nav(preloaded_home):
+    pptx = (ROOT / "fixtures" / "folder_sample" / "랩미팅" / "261201_랩미팅_연구자1.pptx").read_bytes()
+    with cloud_server(preloaded_home, readonly_web=False) as base:
+        code, _, html_bytes = http_req(base + "/")
+        html = html_bytes.decode("utf-8")
+        assert code == 200
+        assert 'id="btn-home"' in html and 'id="tab-home"' in html and 'id="b-add"' in html
+        assert "다음 주 마감" not in html  # 불필요한 하드코딩 바로정리 칩 제거 확인
+
+        st = json.loads(http_req(base + "/api/state")[2])
+        assert st["remote"] is True and st["readonly"] is False
+        assert st["bounds"]["min"] <= st["bounds"]["max"]
+
+        # 기본 cloud-serve 에서 자료 추가(/api/upload) 정상 허용, 원격 OS 실행·종료는 여전히 403 차단
+        code, _, up_body = http_req(
+            base + "/api/upload", pptx,
+            {"X-Labtrace": "1", "X-Filename": urllib.parse.quote("추가발표.pptx")}, "POST",
+        )
+        assert code == 200 and json.loads(up_body)["status"] in ("추가됨", "이미 있음")
+        assert http_req(base + "/api/shutdown", b"{}", {"X-Labtrace": "1"}, "POST")[0] == 403
+
+
+def test_period_content_synthesis_and_whatif_apis(preloaded_home):
+    with cloud_server(preloaded_home, readonly_web=False) as base:
+        # 1) 구간 내용 종합 정리 API (/api/period)
+        code, _, body = http_req(base + "/api/period?from=2026-11-16&to=2026-12-01")
+        p = json.loads(body)
+        assert code == 200
+        assert p["doc_count"] >= 4 and p["exp_count"] >= 2 and p["task_count"] >= 2
+        assert "실험노트_한천겔_20261118.pdf" in p["plain"]
+        assert "261201_랩미팅_연구자1.pptx" in p["plain"]
+        assert len(p["citations"]) >= 4
+
+        # 2) 자연어 구간 내용 정리 질문 (/api/ask)
+        code, _, body = http_req(base + "/api/ask?q=" + urllib.parse.quote("11월 자료 내용 정리해줘"))
+        ans = json.loads(body)
+        assert code == 200 and ans["mode"] == "text"
+        assert ans["interp"]["tool"] == "brief_schedule"
+        assert ans["interp"]["args"].get("include_content") is True
+        assert "구간 내 문서" in ans["plain"] and len(ans["citations"]) >= 3
+
+        # 3) 영향 추적 및 가정 시뮬레이션 API (/api/whatif)
+        code, _, body = http_req(base + "/api/whatif?action=where&row=m2")
+        w = json.loads(body)
+        assert code == 200 and w["direct_count"] > 0 and w["external_count"] > 0
+
+        code, _, body = http_req(base + "/api/whatif?action=preview&version=v1&row=m2&op=set&field=batch_id&value=A1")
+        sim = json.loads(body)
+        assert code == 200 and sim["flagged_count"] > 0 and "변경되지 않았습니다" in sim["plain"]
+
+        # 4) MCP brief_schedule(include_content=true)
+        mcp_req = {
+            "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": {"name": "brief_schedule", "arguments": {"from": "2026-11-16", "to": "2026-12-01", "include_content": True}},
+        }
+        code, _, body = http_req(base + "/mcp", json.dumps(mcp_req).encode(), {"Content-Type": "application/json"}, "POST")
+        mres = json.loads(body)["result"]
+        assert code == 200 and mres["isError"] is False
+        assert mres["structuredContent"]["doc_count"] >= 4

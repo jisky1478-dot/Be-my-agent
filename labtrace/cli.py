@@ -139,7 +139,8 @@ def main(argv=None):
     s.add_argument("--port", type=int, default=int(os.environ.get("LABTRACE_PORT", "8000")), help="포트(기본 8000, 빌더 규격 준수·8080 회피)")
     s.add_argument("--preload-demo", action="store_true", help="홈이 비어 있으면 합성 데모 데이터 자동 구축·색인")
     s.add_argument("--live-clock", action="store_true", help="데모 기준일(2026-12-07) 고정 해제")
-    s.add_argument("--writable-web", action="store_true", help="웹 화면 업로드·승인 변경 허용(기본은 데모 보호용 읽기 전용)")
+    s.add_argument("--readonly-web", action="store_true", help="웹 화면에서 자료 추가·변경을 잠금(기본은 자료 추가 허용)")
+    s.add_argument("--writable-web", action="store_true", help="웹 화면 자료 추가·변경 허용(기본값)")
     s.add_argument("--allow-exp", action="append", help="MCP 노출 실험 ID 제한(생략 시 전체)")
     s.add_argument("--include-unlinked-folders", action="store_true", help="--allow-exp 사용 시 미연결 폴더도 노출")
     s.add_argument("--api-key", default=os.environ.get("LABTRACE_API_KEY"), help="선택: /mcp 인증 키(x-api-key 또는 Bearer)")
@@ -288,7 +289,7 @@ def main(argv=None):
                 info = ensure_demo(home, pin_demo_clock=not a.live_clock)
                 print(f"데모 워크스페이스 확인 완료: 실험 {info['experiments']} · 색인 파일 {info['indexed_files']}개", flush=True)
             from .web import serve_cloud
-            return serve_cloud(home, host=a.host, port=a.port, readonly_web=not a.writable_web,
+            return serve_cloud(home, host=a.host, port=a.port, readonly_web=bool(a.readonly_web),
                                allow_exps=a.allow_exp, include_unlinked=a.include_unlinked_folders, api_key=a.api_key)
         elif a.cmd == "sources":
             for src in folder_index.list_sources(home):
