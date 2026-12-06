@@ -1,0 +1,87 @@
+# 개발 환경에서 실행하지 못한 확인을 GitHub 서버에서 실제로 실행한다.
+# - docker: Dockerfile 빌드(오피스 포함/제외), 이미지 크기, 컨테이너 기동, PPT 원본 모양 렌더링, 한글 이름 업로드, MCP
+# - windows: 전체 테스트, 한글 이름 파일 업로드, PATH에 없는 LibreOffice 자동 찾기 + 렌더링
+# ※ PowerPoint 변환은 GitHub의 Windows 서버에 Office가 없어 여기서도 확인할 수 없다(사용자 PC에서 확인).
+name: verify
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: docker (WITH_OFFICE=${{ matrix.office }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        office: ["1", "0"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: |
+          start=$(date +%s)
+          docker build --build-arg WITH_OFFICE=${{ matrix.office }} -t labtrace:ci .
+          echo "BUILD_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Image size
+        run: |
+          size=$(docker image inspect labtrace:ci -f '{{.Size}}')
+          mb=$(( size / 1048576 ))
+          echo "### WITH_OFFICE=${{ matrix.office }}: 이미지 ${mb} MB · 빌드 ${BUILD_SECONDS}초" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Korean fonts in image
+        if: matrix.office == '1'
+        run: docker run --rm labtrace:ci sh -c 'fc-list :lang=ko family | head -5; test -n "$(fc-list :lang=ko)"'
+
+      - name: Start container
+        run: docker run -d --name lt -p 8000:8000 labtrace:ci
+
+      - name: Smoke test
+        run: python3 scripts/ci_smoke.py --url http://127.0.0.1:8000 --expect ${{ matrix.office == '1' && 'render' || 'simple' }}
+
+      - name: Container logs
+        if: always()
+        run: docker logs lt 2>&1 | tail -50 || true
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"          # 영어 Windows 서버 콘솔(cp1252)에서 한글 출력이 깨지지 않게 — 한국어 Windows는 기본으로 출력 가능
+      LABTRACE_NOW: "2026-12-07T10:00:00"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: python -m pip install . pytest
+
+      - name: Full test suite (Windows)
+        run: python -m pytest -q
+
+      - name: Korean file names upload (no office)
+        if: always()
+        run: python scripts/ci_smoke.py --local
+
+      - name: Install LibreOffice
+        if: always()
+        run: choco install libreoffice-fresh -y --no-progress
+
+      - name: Render via auto-detected LibreOffice
+        if: always()
+        env:
+          LABTRACE_RENDERER: libreoffice
+        run: |
+          where.exe soffice 2>$null; if ($LASTEXITCODE -ne 0) { "soffice는 PATH에 없음 → Program Files 자동 찾기를 시험" }
+          python scripts/ci_smoke.py --local --render
