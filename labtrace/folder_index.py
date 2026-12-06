@@ -251,10 +251,28 @@ NO_TEXT = "글자 없음"
 NO_TEXT_MSG = "글자가 없는 PDF(스캔 이미지로 보임) — 글자 인식(OCR)은 지원하지 않아 검색되지 않습니다"
 
 
+# 글꼴이 바뀌는 곳(숫자·영문 글꼴 ↔ 한글 글꼴)에 추출기가 공백을 넣는 경우가 있다: pdftotext, pypdf 7.x.
+# 예) '11 월 20 일', '24 시간', '4 °C 에서', '( 배치 3 개 )'. 확실한 모양만 되돌린다 — 'G2 배치', 'TA.XT 텍스처'처럼
+# 원래 띄어 쓴 곳은 건드리지 않도록 '숫자 + 단위 한 단어', '기호 단위 + 조사 한 단어', 괄호 안쪽 공백만 붙인다.
+_B = r"(?=[\s.,;:!?)\]~·/-]|$)"                       # 단위·조사 뒤는 단어 경계여야 한다('3 번째'·'배치'는 제외)
+_KO_UNIT = re.compile(r"(\d) (시간|가지|년|월|일|시|분|초|번|개|쪽|회|차|주|명|배|장|층|건|권|종|점|곳|줄|행|열|도|세)" + _B)
+_KO_PARTICLE = re.compile(r"(°C|°F|%|\)) (에서|에게|으로|로|에|의|은|는|이|가|을|를|와|과|보다)" + _B)
+_PAREN_IN = (re.compile(r"\( (?=\S)"), re.compile(r"(?<=\S) \)"))
+_PAREN_UNIT = re.compile(r"([가-힣]) (\([A-Za-z0-9%°/.·]{1,8}\))")   # '경도 (N)' → '경도(N)'
+
+
+def tidy_ko_spacing(ln: str) -> str:
+    ln = _KO_UNIT.sub(r"\1\2", ln)
+    ln = _KO_UNIT.sub(r"\1\2", ln)                    # '11 월 20 일'처럼 겹친 경우
+    ln = _KO_PARTICLE.sub(r"\1\2", ln)
+    ln = _PAREN_IN[1].sub(")", _PAREN_IN[0].sub("(", ln))
+    return _PAREN_UNIT.sub(r"\1\2", ln)
+
+
 def _clean_pdf_text(t: str) -> list[str]:
     t = t.replace("\x00", "").replace("\r", "\n")
     t = re.sub(r"(\w)-\n(\w)", r"\1\2", t)          # 줄 끝 하이픈으로 끊긴 영어 단어 잇기
-    return [ln.strip() for ln in t.split("\n") if ln.strip()]
+    return [tidy_ko_spacing(ln.strip()) for ln in t.split("\n") if ln.strip()]
 
 
 def _pdftotext_pages(path: Path) -> list[str] | None:
@@ -290,7 +308,7 @@ def _chunk_pages(pages_lines) -> list[dict]:
             if buf and len(buf) + len(ln) > PDF_CHUNK:
                 chunks.append({"loc": f"{i}쪽", "text": buf})
                 buf = ""
-            buf = f"{buf} {ln}".strip()
+            buf = (buf + ln) if ln[:1] in ")]},.;:" else f"{buf} {ln}".strip()   # 다음 줄로 밀린 닫는 괄호·문장부호
         if buf:
             chunks.append({"loc": f"{i}쪽", "text": buf})
     return chunks
@@ -311,7 +329,8 @@ def _page_count(path: Path) -> int | None:
 def read_pdf(path: Path) -> list[dict]:
     """반환: [{loc: 'N쪽', text}] — 쪽마다 줄을 모아 약 600자씩 나눈다.
     쪽이 많은 PDF(기본 30쪽 초과)만 pdftotext로 읽는다: pypdf가 느린 경우다. 작은 PDF는 pypdf가 충분히 빠르고,
-    pdftotext는 글꼴이 바뀌는 곳에 공백을 넣는 일이 있어('11월'→'11 월') 보이는 글이 덜 자연스럽기 때문이다.
+    pdftotext(그리고 pypdf 7.x)는 글꼴이 바뀌는 곳에 공백을 넣는 일이 있어('11월'→'11 월') tidy_ko_spacing으로
+    확실한 모양만 되돌린다.
     (검색은 PDF 글자의 공백 없는 사본도 함께 색인하므로 어느 쪽이든 찾아진다.)"""
     n = _page_count(path)
     if n is not None and n > FAST_PDF_MIN_PAGES:

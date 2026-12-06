@@ -134,3 +134,22 @@ def test_small_pdf_uses_pypdf_for_natural_spacing():
     from labtrace import folder_index
     pdf = FX / "pdf" / "demo" / "실험노트_한천겔_20261118.pdf"
     assert any("11월 20일" in c["text"] for c in folder_index.read_pdf(pdf))
+
+
+def test_tidy_ko_spacing_only_fixes_font_boundary_gaps():
+    """pdftotext·pypdf 7.x가 글꼴 경계에 넣는 공백만 되돌리고, 원래 띄어 쓴 곳은 그대로 둔다."""
+    from labtrace.folder_index import tidy_ko_spacing as t
+    assert t("11 월 20 일 측정, 4 °C 에서 24 시간 보관") == "11월 20일 측정, 4 °C에서 24시간 보관"
+    assert t("SD 2.0 N ( 배치 3 개 )") == "SD 2.0 N (배치 3개)"
+    assert t("겔 강도 (g) · 2 쪽: 결과") == "겔 강도(g) · 2쪽: 결과"
+    for keep in ("G2 배치 3번 시료", "TA.XT 텍스처 분석기", "3 번째 시료", "1.5% 겔", "결과 (Fig. 2) 참고"):
+        assert t(keep) == keep
+
+
+@pytest.mark.skipif(not shutil.which("pdftotext"), reason="pdftotext 없음")
+def test_pdftotext_text_matches_pypdf_after_tidy(monkeypatch):
+    """빠른 경로(pdftotext)로 읽어도 보이는 글이 pypdf와 같은 띄어쓰기가 된다."""
+    from labtrace import folder_index
+    pdf = FX / "pdf" / "demo" / "실험노트_한천겔_20261118.pdf"
+    monkeypatch.setattr(folder_index, "FAST_PDF_MIN_PAGES", 0)
+    assert any("11월 20일" in c["text"] for c in folder_index.read_pdf(pdf))

@@ -17,12 +17,20 @@
 | 동시 업로드 | 새 폴더에 6개 동시 저장 | 6개 모두 추가, 자료함 등록 1건(경쟁 없음) | 통과 |
 | 캘린더 | 2026-11 달력, 18일 PDF 1·27일 엑셀 1, 읽지 못한 파일·수정일 기준 표시 | 같음 | 통과 |
 | 구간 정리 | 날짜별 흐름, PPT 제목 흐름, 엑셀 `경도(N): 10~19 (평균 14.5, n=6)`, '확인할 점'에 읽기 실패 파일 | 같음 | 통과 |
-| PDF 띄어쓰기 | pdftotext는 글꼴 경계에 공백을 넣음('11 월 20 일') → 작은 PDF는 pypdf 유지('11월 20일') | 같음(`test_small_pdf_uses_pypdf_for_natural_spacing`) | 통과 |
+| PDF 띄어쓰기 | pdftotext·pypdf 7.x는 글꼴 경계에 공백을 넣음('11 월 20 일') → 작은 PDF는 pypdf, 그리고 확실한 모양만 `tidy_ko_spacing`으로 되돌림 | '11월 20일'(pypdf 6.17·7.3·pdftotext 모두) | 통과 |
 | 화면 오류 | 홈·캘린더·날짜 클릭·기간 정리·자료함·PPT 미리 보기·업로드에서 `pageerror`·`console.error` | 0건 | 통과 |
 
-**실행하지 못한 것(정직하게 남김)**
-- Windows: PowerPoint로 PDF 변환(PowerShell COM), LibreOffice 경로 자동 찾기, 한글 파일 이름 업로드. Windows가 없어 실행하지 못함.
-- Docker 이미지 빌드(LibreOffice·poppler·나눔 글꼴 추가): 이 환경에 Docker 데몬이 없어 빌드하지 못함. `--build-arg WITH_OFFICE=0`으로 기존 크기 이미지도 만들 수 있게 함.
+**GitHub Actions에서 실제로 실행한 확인** (`.github/workflows/verify.yml`, `scripts/ci_smoke.py`)
+
+| 작업 | 결과 | 비고 |
+|---|---|---|
+| Docker `WITH_OFFICE=1` | 빌드 성공, 이미지 218 MB, 빌드 49초. 스모크 시험 통과 | 나눔 글꼴 5종 확인. 빌드 때 PPT 4개 미리 변환(실패 0) → 미리 보기 0.1초. 처음 보는 PPT 업로드 → 실행 중 LibreOffice 변환·JPEG 0.4초 |
+| Docker `WITH_OFFICE=0` | 빌드 성공, 이미지 58 MB, 빌드 18초. 9/9 통과 | 엔진 없음 고지 + 단순 재현 |
+| Windows(windows-latest, Python 3.12) | 한글 이름 업로드(한글·공백 홈 경로, 바이트 동일) 6/6. LibreOffice 설치 후 11/11 | soffice가 PATH에 없어도 `C:\Program Files\LibreOffice\program\soffice.exe`를 자동으로 찾음. Windows 서버엔 pdftoppm이 없어 PDF 보기로 대체되는 경로까지 확인 |
+| Windows 전체 테스트 | 처음 1건 실패 → 고침 | 원인은 Windows가 아니라 새로 설치된 pypdf 7.3: 글꼴 경계에 공백을 넣음('11 월 20 일'). `tidy_ko_spacing`으로 확실한 모양만 되돌려 pypdf 6.17·7.3 결과가 같아짐(두 버전 모두 전체 테스트 통과) |
+
+**아직 실행하지 못한 것(정직하게 남김)**
+- PowerPoint로 PDF 변환(PowerShell COM): GitHub의 Windows 서버에는 Office가 없어 확인 불가. PowerPoint가 설치된 사용자 PC에서 확인해야 함.
 - 시험 메모: 이 환경의 Chromium은 로캘이 비어 있으면 한글 이름 파일을 파일 선택 창으로 넘기지 못했다(`LANG=C.UTF-8`에서는 정상). 앱 문제가 아니라 시험 환경 문제로 판단.
 
 ---
