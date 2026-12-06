@@ -6,6 +6,7 @@
 - 지원하지 않는 형식(.xls/.ppt 등)이나 읽기 실패는 숨기지 않고 상태로 남긴다.
 - xlsx는 표준 라이브러리(zipfile+XML)로 읽는다: 공유 문자열·인라인 문자열·수식 캐시값·날짜 서식·1904 날짜 체계.
   수식에 캐시값이 없으면 '(수식 =…, 계산값 없음)'으로 표시하고 값을 추측하지 않는다.
+- pdf는 pypdf로 쪽마다 글자를 읽는다. 글자가 없는 스캔 PDF는 '글자 없음'으로 표시(OCR 미지원). 암호 PDF는 읽기 실패.
 - pptx는 python-pptx로 읽는다: 제목·텍스트·표·그룹 도형·차트(제목·계열·항목)·발표자 노트. 이미지 속 글자는 읽지 못한다(개수만 표시).
 """
 from __future__ import annotations
@@ -20,7 +21,7 @@ from xml.etree import ElementTree as ET
 
 from .util import TZ, now_iso, sha256_file
 
-SUPPORTED = {".xlsx": "엑셀", ".xlsm": "엑셀", ".pptx": "PPT"}
+SUPPORTED = {".xlsx": "엑셀", ".xlsm": "엑셀", ".pptx": "PPT", ".pdf": "PDF"}
 KNOWN_UNSUPPORTED = {".xls": "구형 엑셀(.xls) — .xlsx로 저장하면 색인 가능",
                      ".ppt": "구형 PPT(.ppt) — .pptx로 저장하면 색인 가능",
                      ".csv": "CSV — labtrace import로 원본 반입 권장",
@@ -242,7 +243,60 @@ def read_pptx(path: Path) -> list[dict]:
     return chunks
 
 
+# ------------------------------------------------------------------ pdf
+
+PDF_CHUNK = 600
+NO_TEXT = "글자 없음"
+NO_TEXT_MSG = "글자가 없는 PDF(스캔 이미지로 보임) — 글자 인식(OCR)은 지원하지 않아 검색되지 않습니다"
+
+
+def _clean_pdf_text(t: str) -> list[str]:
+    t = t.replace("\x00", "").replace("\r", "\n")
+    t = re.sub(r"(\w)-\n(\w)", r"\1\2", t)          # 줄 끝 하이픈으로 끊긴 영어 단어 잇기
+    return [ln.strip() for ln in t.split("\n") if ln.strip()]
+
+
+def read_pdf(path: Path) -> list[dict]:
+    """반환: [{loc: 'N쪽', text}] — 쪽마다 줄을 모아 약 600자씩 나눈다."""
+    try:
+        from pypdf import PdfReader
+    except ImportError as e:
+        raise RuntimeError("PDF를 읽으려면 pypdf가 필요합니다(설치 파일을 다시 실행하세요).") from e
+    r = PdfReader(str(path))
+    if r.is_encrypted:
+        try:
+            ok = r.decrypt("")
+        except Exception:
+            ok = 0
+        if not ok:
+            raise ValueError("암호가 걸린 PDF입니다 — 암호를 풀어 저장한 뒤 넣어 주세요.")
+    chunks = []
+    for i, page in enumerate(r.pages, 1):
+        try:
+            lines = _clean_pdf_text(page.extract_text() or "")
+        except Exception as e:
+            chunks.append({"loc": f"{i}쪽", "text": f"(이 쪽은 글자를 읽지 못함: {type(e).__name__})"})
+            continue
+        buf = ""
+        for ln in lines:
+            if buf and len(buf) + len(ln) > PDF_CHUNK:
+                chunks.append({"loc": f"{i}쪽", "text": buf})
+                buf = ""
+            buf = f"{buf} {ln}".strip()
+        if buf:
+            chunks.append({"loc": f"{i}쪽", "text": buf})
+    return chunks
+
+
 # ------------------------------------------------------------------ scan
+
+def _search_text(rel: str, c: dict, kind: str) -> str:
+    """검색용 소문자 글. PDF는 글자 사이에 공백이 끼는 경우가 많아('연구자 1') 공백을 뺀 사본을 덧붙인다."""
+    t = (Path(rel).name + " " + c["loc"] + " " + c["text"]).lower()
+    if kind == "PDF":
+        t += " \x1f " + re.sub(r"\s+", "", c["text"].lower())
+    return t
+
 
 _DATE_PATS = [(r"(20\d\d)[-_.](\d\d)[-_.](\d\d)", lambda m: (m[1], m[2], m[3])),
               (r"(?<!\d)(20\d\d)(\d\d)(\d\d)(?!\d)", lambda m: (m[1], m[2], m[3])),
@@ -321,7 +375,10 @@ def scan(home, source_id: int | None = None) -> dict:
                 rep["unsupported"].append(rel)
             else:
                 try:
-                    chunks = read_xlsx(p) if kind == "엑셀" else read_pptx(p)
+                    chunks = {"엑셀": read_xlsx, "PPT": read_pptx, "PDF": read_pdf}[kind](p)
+                    if kind == "PDF" and not any(not c["text"].startswith("(") for c in chunks):
+                        chunks, status, msg = [], NO_TEXT, NO_TEXT_MSG
+                        rep["failed"].append(f"{rel}: {msg}")
                 except Exception as e:  # 손상·암호화 파일 등
                     status, msg = "읽기 실패", f"{type(e).__name__}: {e}"[:300]
                     rep["failed"].append(f"{rel}: {msg}")
@@ -341,8 +398,7 @@ def scan(home, source_id: int | None = None) -> dict:
                 if status == "색인됨":
                     rep["new"].append(rel)
             home.conn.executemany("INSERT INTO ext_chunks VALUES(?,?,?,?,?)",
-                                  [(fid, i, c["loc"], c["text"], (Path(rel).name + " " + c["loc"] + " " + c["text"]).lower())
-                                   for i, c in enumerate(chunks)])
+                                  [(fid, i, c["loc"], c["text"], _search_text(rel, c, kind)) for i, c in enumerate(chunks)])
             home.conn.commit()
         for r in home.q("SELECT id, relpath FROM ext_files WHERE source_id=? AND status!='삭제됨'", (src["id"],)):
             if r["relpath"] not in seen:

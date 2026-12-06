@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from . import brief as brief_mod, design as design_mod, experiments, folder_index, impact, locate, schedule, search, versions
 from .rawstore import verify_raw
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 CSS = """body{font-family:'Malgun Gothic',sans-serif;max-width:1100px;margin:1.5em auto;padding:0 1em;color:#222}
 table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:.3em .5em;font-size:.9em;vertical-align:top}
@@ -67,7 +67,7 @@ def search_page(home, q):
     res = search.search(home, q, limit=100)
     b = [f"<p>{res['count']}건 · {res['elapsed_ms']} ms</p><table><tr><th>종류</th><th>실험/버전</th><th>위치</th><th>내용</th></tr>"]
     for d in res["results"]:
-        if d["kind"] in ("엑셀", "PPT"):
+        if d["kind"] in ("엑셀", "PPT", "PDF"):
             link = f"<br><small><code>{escape(d['path'])}</code></small>"
         else:
             link = f"<br><a href='/files/{escape(d['path'].split('#')[0])}'>열기</a>" if d.get("path") else ""
@@ -214,6 +214,20 @@ class H(BaseHTTPRequestHandler):
             return self._json(app.ask(self.home, q.get("q", "")))
         if path == "/api/preview":
             return self._json(preview.render(self.home, q))
+        if path == "/api/file":   # 색인된 PDF만 (브라우저 내장 PDF 보기용)
+            from . import library
+            rec = library.file_record(self.home, int(q["id"]))
+            if not rec or rec["kind"] != "PDF" or not Path(rec["full"]).is_file():
+                return self._json({"error": "없음"}, 404)
+            data = Path(rec["full"]).read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", "inline")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/api/recent":
             return self._json({"items": app.recent_items(self.home)})
         return self._json({"error": "없음"}, 404)

@@ -31,7 +31,7 @@ NOTICE = ("labtrace MCP 서버: 이 서버가 돌려주는 실험 자료는 연�
 
 TOOLS = [
     {"name": "find", "title": "연구 자료 찾기",
-     "description": "모든 실험의 측정행·보고서 문장·슬라이드·일정·정정 사유와 색인된 폴더의 엑셀/PPT를 검색한다. "
+     "description": "모든 실험의 측정행·보고서 문장·슬라이드·일정·정정 사유와 색인된 폴더의 엑셀/PPT/PDF를 검색한다. "
                     "검색어는 모두 포함(AND). 결과마다 실험/버전/보고서 절/슬라이드/파일 위치와 최신 여부(최신 승인본/초안/대체됨)를 준다.",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string", "description": "검색어(공백으로 여러 개)"},

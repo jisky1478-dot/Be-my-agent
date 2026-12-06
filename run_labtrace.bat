@@ -11,9 +11,9 @@ if not defined PY (
   echo   and tick "Add python.exe to PATH" in the installer, then run this file again.
   goto end
 )
-%PY% -c "import pptx" >nul 2>nul || (
-  echo [labtrace] Installing python-pptx - first run only, download only...
-  %PY% -m pip install --user python-pptx || goto end
+%PY% -c "import pptx, pypdf" >nul 2>nul || (
+  echo [labtrace] Installing python-pptx and pypdf - first run only, download only...
+  %PY% -m pip install --user python-pptx pypdf || goto end
 )
 
 %PY% -m labtrace app

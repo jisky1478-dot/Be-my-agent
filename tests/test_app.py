@@ -180,7 +180,7 @@ def test_ask_brief_and_clarify(demo):
 def test_recent_items(demo):
     from labtrace import app
     items = app.recent_items(demo)
-    assert {i["badge"] for i in items} == {"XLSX", "PPTX"} and all(i["pv"].startswith("t=file") for i in items)
+    assert {i["badge"] for i in items} == {"XLSX", "PPTX", "PDF"} and all(i["pv"].startswith("t=file") for i in items)
 
 
 # ---------------------------------------------------------------- 웹 API · 보안

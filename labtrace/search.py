@@ -17,7 +17,7 @@ from .folder_index import search_chunks
 from .schedule import display_status, list_tasks, open_notifications
 from .versions import context, get_design, list_versions
 
-KINDS = ["실험", "설계", "작업", "버전", "문장", "측정행", "원본", "알림", "엑셀", "PPT"]
+KINDS = ["실험", "설계", "작업", "버전", "문장", "측정행", "원본", "알림", "엑셀", "PPT", "PDF"]
 ROLE_ORDER = {"최신 승인본": 0, "초안(검토 전)": 1, "": 2, "폴더 자료": 2, "이전 승인본(대체됨)": 3}
 
 
@@ -84,12 +84,12 @@ def search(home, query: str, exp: str | None = None, kinds: list[str] | None = N
     if not terms:
         raise ValueError("검색어가 비었습니다.")
     out = []
-    ext = [] if kinds and not set(kinds) & {"엑셀", "PPT"} else \
+    ext = [] if kinds and not set(kinds) & {"엑셀", "PPT", "PDF"} else \
         search_chunks(home, terms, exp=exp, kinds=kinds, since=since, until=until)
     for d in build_index(home, exp) + ext:
         if kinds and d["kind"] not in kinds:
             continue
-        if d["kind"] in ("엑셀", "PPT"):  # SQL 단계에서 이미 거름
+        if d["kind"] in ("엑셀", "PPT", "PDF"):  # SQL 단계에서 이미 거름
             pass
         elif since and d["date"] and d["date"] < since:
             continue
@@ -98,6 +98,8 @@ def search(home, query: str, exp: str | None = None, kinds: list[str] | None = N
         if latest_only and d.get("role") in ("이전 승인본(대체됨)",):
             continue
         hay = f"{d['exp']} {d.get('version', '')} {d['where']} {d['text']}".lower()
+        if d["kind"] == "PDF":  # PDF는 글자 사이 공백이 불규칙 → 공백 뺀 사본으로도 비교
+            hay += " \x1f " + re.sub(r"\s+", "", d["text"].lower())
         if all(t in hay for t in terms):
             toks = set(re.split(r"[^\w.\-]+", hay))
             exact = sum(1 for t in terms if t in toks)
@@ -106,7 +108,7 @@ def search(home, query: str, exp: str | None = None, kinds: list[str] | None = N
                 ids.add(d.get("version", "").lower())
             strong = sum(1 for t in terms if t in ids)   # ID 정확 일치가 최우선
             out.append({**d, "_score": (-strong, -exact, KINDS.index(d["kind"]), ROLE_ORDER.get(d.get("role", ""), 2),
-                                        "" if d["kind"] not in ("엑셀", "PPT") else "~" + d["date"])})
+                                        "" if d["kind"] not in ("엑셀", "PPT", "PDF") else "~" + d["date"])})
     out.sort(key=lambda d: d["_score"])
     # 같은 내용이 여러 버전에 있으면 하나로 묶고 버전 목록을 붙인다(가장 최신 역할 기준 경로).
     merged, seen = [], {}

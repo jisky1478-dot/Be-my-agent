@@ -3,6 +3,7 @@
 - 엑셀: 시트 격자(열 문자·행 번호), 찾은 행 강조, 검색어 표시. 시트 탭.
 - PPT: 슬라이드 비율 그대로 글상자·표·그림·도형을 배치한 HTML. 차트는 막대로 단순화했다고 표시.
   이미지 속 글자·애니메이션·특수 효과·테마 글꼴은 재현하지 않는다(원본 열기 버튼 제공).
+- PDF: 브라우저에 내장된 PDF 보기로 해당 쪽을 열고, 그 쪽의 글자를 검색어 표시와 함께 보여 준다.
 - 내부 기록: 보고서(해당 문장으로 이동), 슬라이드(만든 덱), 측정표(해당 행 강조), 진행표(해당 작업 강조), 설계 카드.
 """
 from __future__ import annotations
@@ -280,6 +281,34 @@ def render_pptx(path: Path, loc: str = "", terms=(), slide_no: int | None = None
     return f"<div class='deck'>{caveat}{''.join(out)}</div>"
 
 
+# ------------------------------------------------------------------ PDF
+
+def render_pdf(path: Path, file_id: int, loc: str = "", terms=()) -> str:
+    """브라우저 내장 PDF 보기로 해당 쪽을 연다 + 그 쪽의 글자(검색어 표시)."""
+    m = re.match(r"(\d+)쪽", loc or "")
+    page = int(m.group(1)) if m else 1
+    lines = []
+    try:
+        from pypdf import PdfReader
+        r = PdfReader(str(path))
+        if r.is_encrypted:
+            r.decrypt("")
+        n = len(r.pages)
+        page = min(max(page, 1), n)
+        lines = folder_index._clean_pdf_text(r.pages[page - 1].extract_text() or "")
+    except Exception as e:
+        n = None
+        lines = [f"(글자를 읽지 못함: {type(e).__name__})"]
+    text = "".join(f"<p>{_mark(ln, terms)}</p>" for ln in lines) or "<p>(이 쪽에는 글자가 없습니다)</p>"
+    frame = (f"<iframe class='pv-frame pdf' src='/api/file?id={file_id}#page={page}&navpanes=0&view=FitH' "
+             f"title='PDF {page}쪽'></iframe>")
+    total = f" / 전체 {n}쪽" if n else ""
+    heads = (f"<button class='pv-tab on' data-i='0'>PDF 화면 ({page}쪽{total})</button>"
+             f"<button class='pv-tab' data-i='1'>찾은 쪽 글자</button>")
+    return (f"<div class='pv-tabs'>{heads}</div><div class='pv-pane' data-i='0'>{frame}</div>"
+            f"<div class='pv-pane' data-i='1' hidden><div class='doc pdf-text'>{text}</div></div>")
+
+
 # ------------------------------------------------------------------ 내부 기록
 
 def _exp_title(home, exp):
@@ -356,8 +385,12 @@ def render(home, q: dict) -> dict:
             return {**meta, "html": _notice("⚠ 파일이 원래 위치에 없습니다(옮겨지거나 삭제됨). 색인된 글자만 검색됩니다.")}
         warn = folder_index.freshness(p, rec["size"], rec["mtime"])
         try:
-            body = (render_xlsx(p, q.get("loc", ""), terms, q.get("sheet")) if rec["kind"] == "엑셀"
-                    else render_pptx(p, q.get("loc", ""), terms))
+            if rec["kind"] == "엑셀":
+                body = render_xlsx(p, q.get("loc", ""), terms, q.get("sheet"))
+            elif rec["kind"] == "PDF":
+                body = render_pdf(p, rec["id"], q.get("loc", ""), terms)
+            else:
+                body = render_pptx(p, q.get("loc", ""), terms)
         except Exception as e:
             body = _notice(f"미리 보기를 만들 수 없습니다({type(e).__name__}: {e}). [원본 열기]로 확인하세요.")
         return {**meta, "html": (_notice(warn) if warn else "") + body}

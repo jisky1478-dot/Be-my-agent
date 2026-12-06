@@ -208,7 +208,7 @@ def parse(text: str, vb: Vocab, on: date | None = None) -> Intent:
         w = raw if raw.lower() in ids else _strip_josa(raw)
         if w.lower() not in ids and _is_function_word(w):
             continue
-        if w.lower() in ("엑셀", "excel", "ppt", "피피티", "발표", "발표자료", "슬라이드"):
+        if w.lower() in ("엑셀", "excel", "ppt", "피피티", "발표", "발표자료", "슬라이드", "pdf", "피디에프", "논문", "문헌"):
             continue
         words.append(w)
     args = {"query": " ".join(words), "limit": 20}
@@ -216,6 +216,8 @@ def parse(text: str, vb: Vocab, on: date | None = None) -> Intent:
         args["kinds"] = ["엑셀", "측정행"]
     elif re.search(r"ppt|피피티|발표|슬라이드|랩미팅", low):
         args["kinds"] = ["PPT", "문장"]
+    elif re.search(r"pdf|피디에프|논문|문헌", low):
+        args["kinds"] = ["PDF"]
     since, until = _month_range(t, on)
     if since:
         args["since"], args["until"] = since, until

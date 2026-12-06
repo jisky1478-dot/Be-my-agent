@@ -4,7 +4,7 @@
 - 원본 파일은 건드리지 않는다(브라우저가 보낸 내용을 복사본으로 저장).
 - 저장 위치: <홈>/library/<실험 ID 또는 '미분류'>/<끌어다 놓은 폴더 구조>.
 - 같은 이름·같은 내용이면 다시 저장하지 않는다(이미 있음). 같은 이름·다른 내용이면 '이름 (2).xlsx'로 따로 저장해 둘 다 남긴다.
-- 지원 형식(.xlsx/.xlsm/.pptx)만 받는다. 그 외는 이유와 함께 거절(숨기지 않음).
+- 지원 형식(.xlsx/.xlsm/.pptx/.pdf)만 받는다. 그 외는 이유와 함께 거절(숨기지 않음).
 - 경로 조작(.., 절대 경로, 드라이브 문자)은 막는다.
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ def store_upload(home, relpath: str, data: bytes, mtime: float | None = None, ex
     if name.startswith("~$"):
         return {"status": "건너뜀", "file": str(rel), "message": "Office 임시 잠금 파일"}
     if ext not in folder_index.SUPPORTED:
-        why = folder_index.KNOWN_UNSUPPORTED.get(ext, "엑셀(.xlsx)·PPT(.pptx)만 추가할 수 있습니다")
+        why = folder_index.KNOWN_UNSUPPORTED.get(ext, "엑셀(.xlsx)·PPT(.pptx)·PDF만 추가할 수 있습니다")
         return {"status": "미지원", "file": str(rel), "message": why}
     if len(data) > MAX_BYTES:
         return {"status": "미지원", "file": str(rel), "message": f"파일이 너무 큽니다(최대 {MAX_BYTES // 2**20} MB)"}
@@ -88,6 +88,8 @@ def store_upload(home, relpath: str, data: bytes, mtime: float | None = None, ex
     folder_index.scan(home, sid)
     relp = dest.relative_to(root).as_posix()
     f = home.one("SELECT id, status, message, n_chunks FROM ext_files WHERE source_id=? AND relpath=?", (sid, relp))
+    if f and f["status"] == folder_index.NO_TEXT:
+        return {"status": "글자 없음", "file": relp, "message": f["message"] or "", "file_id": f["id"]}
     if f and f["status"] != "색인됨":
         return {"status": "읽기 실패", "file": relp, "message": f["message"] or "", "file_id": f["id"]}
     return {"status": status, "file": relp, "message": "", "chunks": f["n_chunks"] if f else 0,

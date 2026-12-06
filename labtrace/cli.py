@@ -64,6 +64,9 @@ def cmd_demo(home: Home, args):
     folder_index.add_source(home, lab_folder / "2026-11_쿠키", "cookie")
     folder_index.add_source(home, lab_folder / "2026-11_겔", "gel")
     folder_index.add_source(home, lab_folder / "랩미팅")  # 여러 실험 공통: 실험 연결 없음
+    if not (lab_folder / "PDF자료").exists():
+        shutil.copytree(fx / "pdf" / "demo", lab_folder / "PDF자료")
+    folder_index.add_source(home, lab_folder / "PDF자료")  # 실험 노트·발표 PDF (실험 연결 없음)
     rep = folder_index.scan(home)
     print(f"데모 준비 완료: {home.path}")
     print(f"폴더 색인: {lab_folder} → 새 파일 {len(rep['new'])} · 미지원 {len(rep['unsupported'])} · 읽기 실패 {len(rep['failed'])}\n")

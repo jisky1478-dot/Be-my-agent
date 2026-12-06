@@ -16,9 +16,9 @@ from pathlib import Path
 from . import experiments, library, locate as locate_mod, versions
 from .brief import md_to_html
 
-BADGE = {"엑셀": "XLSX", "PPT": "PPTX", "문장": "보고서", "버전": "보고서", "측정행": "측정표", "원본": "원본",
+BADGE = {"엑셀": "XLSX", "PPT": "PPTX", "PDF": "PDF", "문장": "보고서", "버전": "보고서", "측정행": "측정표", "원본": "원본",
          "작업": "일정", "알림": "일정", "실험": "설계", "설계": "설계"}
-GROUP = {"XLSX": "엑셀", "PPTX": "PPT", "보고서": "보고서·슬라이드", "측정표": "측정값", "원본": "측정값",
+GROUP = {"XLSX": "엑셀", "PPTX": "PPT", "PDF": "PDF", "보고서": "보고서·슬라이드", "측정표": "측정값", "원본": "측정값",
          "일정": "일정", "설계": "설계"}
 
 
@@ -28,6 +28,17 @@ def _titles(home):
 
 def _pv(**kw) -> str:
     return urllib.parse.urlencode({k: v for k, v in kw.items() if v not in (None, "")})
+
+
+def _snippet(text: str, query: str, width: int = 160) -> str:
+    """긴 글(PDF 쪽 등)은 검색어가 처음 나오는 부분을 중심으로 잘라 보여 준다."""
+    if len(text) <= width:
+        return text
+    low = text.lower()
+    pos = min((low.find(t.lower()) for t in query.split() if t and low.find(t.lower()) >= 0), default=0)
+    start = max(0, pos - width // 3)
+    end = min(len(text), start + width)
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
 def to_items(home, results: list[dict], query: str = "") -> list[dict]:
@@ -40,7 +51,7 @@ def to_items(home, results: list[dict], query: str = "") -> list[dict]:
         vers = d.get("versions") or ([d["version"]] if d.get("version") else [])
         v0 = vers[0] if vers else d.get("version")
         loc = d["where"]
-        if k in ("엑셀", "PPT"):
+        if k in ("엑셀", "PPT", "PDF"):
             title = Path(d.get("file") or d["where"]).name
             loc = d.get("loc", "")
             if " · 부분 일치" in d["where"]:
@@ -69,8 +80,8 @@ def to_items(home, results: list[dict], query: str = "") -> list[dict]:
             pv = _pv(t="exp", exp=d["exp"], q=query)
         role = (d.get("role") or "").strip()
         out.append({"badge": badge, "group": GROUP.get(badge, "기타"), "title": title, "date": d.get("date") or "",
-                    "loc": loc, "text": d["text"], "exp": et if d["exp"] not in ("폴더", "—") else "",
-                    "role": role.removeprefix("폴더 자료").strip() if k in ("엑셀", "PPT") else role,
+                    "loc": loc, "exp": et if d["exp"] not in ("폴더", "—") else "",
+                    "text": _snippet(d["text"], query), "role": role.removeprefix("폴더 자료").strip() if k in ("엑셀", "PPT", "PDF") else role,
                     "label": d.get("label", ""), "confidence": d.get("confidence", ""), "pv": pv})
     return out
 
@@ -135,7 +146,7 @@ def recent_items(home, limit=30) -> list[dict]:
     T = _titles(home)
     out = []
     for r in library.recent(home, limit):
-        out.append({"badge": "XLSX" if r["kind"] == "엑셀" else "PPTX", "group": r["kind"], "title": Path(r["relpath"]).name,
+        out.append({"badge": {"엑셀": "XLSX", "PPT": "PPTX"}.get(r["kind"], r["kind"]), "group": r["kind"], "title": Path(r["relpath"]).name,
                     "date": r["date_hint"] or "", "loc": f"{r['n_chunks']}개 조각 색인 · 추가 {str(r['scanned_at'])[:16].replace('T', ' ')}",
                     "text": r["relpath"], "exp": T.get(r["experiment_id"], r["experiment_id"] or ""), "role": "",
                     "label": "", "confidence": "", "pv": _pv(t="file", id=r["id"])})
@@ -204,7 +215,7 @@ main.textmode{grid-template-columns:1fr}main.textmode #left{display:none}
 .item:hover{background:#fff;border-color:var(--line)}
 .item.sel{background:#fff;border-color:var(--acc);box-shadow:0 1px 0 rgba(0,0,0,.03),inset 3px 0 0 var(--acc)}
 .badge{font-size:10.5px;font-weight:700;letter-spacing:.3px;border-radius:6px;height:38px;display:flex;align-items:center;justify-content:center;color:#fff}
-.b-XLSX{background:var(--xl)}.b-PPTX{background:var(--pp)}.b-보고서{background:var(--rp)}.b-측정표,.b-원본{background:var(--ms)}
+.b-XLSX{background:var(--xl)}.b-PDF{background:#a8322a}.b-PPTX{background:var(--pp)}.b-보고서{background:var(--rp)}.b-측정표,.b-원본{background:var(--ms)}
 .b-일정{background:var(--sc)}.b-설계{background:var(--ds)}
 .it-top{display:flex;gap:8px;align-items:baseline}
 .it-title{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
@@ -245,7 +256,7 @@ mark{background:var(--hl);color:inherit;border-radius:2px;padding:0 1px}
 .notes{background:#fff;border:1px solid var(--line);border-top:0;padding:8px 12px;font-size:12.5px;color:#444}
 .pv-tabs{display:flex;gap:4px;margin-bottom:10px}.pv-tab{border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 12px}
 .pv-tab.on{background:var(--ink);color:#fff;border-color:var(--ink)}
-.pv-frame{width:100%;height:calc(100vh - 250px);border:1px solid var(--line);background:#fff;border-radius:6px}
+.pdf-text p{margin:.2em 0;line-height:1.6}.pv-frame{width:100%;height:calc(100vh - 250px);border:1px solid var(--line);background:#fff;border-radius:6px}
 .doc{background:#fff;border-radius:8px;padding:18px 22px;border:1px solid var(--line)}
 table.plain{border-collapse:collapse;width:100%;font-size:13px;margin-bottom:12px}
 table.plain td,table.plain th{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}
@@ -286,13 +297,13 @@ footer .lock{color:var(--acc);font-weight:600}footer a{color:var(--muted);cursor
 </main>
 <footer><span class="lock">🔒 이 PC 안에서만 처리</span><span id="f-stats"></span><span id="f-mode"></span>
 <span style="margin-left:auto"><span class="kbd">Ctrl</span>+<span class="kbd">K</span> 검색창 · <span class="kbd">↑</span><span class="kbd">↓</span> 결과 이동 · <a id="f-lib">자료함 폴더 열기</a></span></footer>
-<div id="drop"><div class="box"><b>여기에 놓으면 자료함에 추가됩니다</b>엑셀(.xlsx) · PPT(.pptx) · 폴더째 가능 — 원본은 그대로 두고 이 PC 안에 복사합니다<div id="drop-exp" style="margin-top:12px;opacity:.9"></div></div></div>
+<div id="drop"><div class="box"><b>여기에 놓으면 자료함에 추가됩니다</b>엑셀(.xlsx) · PPT(.pptx) · PDF · 폴더째 가능 — 원본은 그대로 두고 이 PC 안에 복사합니다<div id="drop-exp" style="margin-top:12px;opacity:.9"></div></div></div>
 <div class="pop" id="pop"><h4>자료 추가</h4>
   <label style="font-size:12.5px;color:#69737d">어느 실험 자료인가요? (선택)</label><select id="sel-exp"></select>
   <div class="row"><button class="btn" id="b-files">파일 선택</button><button class="btn" id="b-dir">폴더 선택</button></div>
-  <div class="hint">또는 탐색기에서 파일·폴더를 <b>이 창 아무 곳에나 끌어다 놓으세요.</b><br>원본은 옮기지 않고 이 PC의 자료함에 복사한 뒤 바로 검색할 수 있게 만듭니다.</div></div>
+  <div class="hint">엑셀·PPT·PDF를 넣을 수 있습니다. 탐색기에서 파일·폴더를 <b>이 창 아무 곳에나 끌어다 놓으세요.</b><br>원본은 옮기지 않고 이 PC의 자료함에 복사한 뒤 바로 검색할 수 있게 만듭니다.</div></div>
 <div id="toast"></div>
-<input type="file" id="in-files" multiple accept=".xlsx,.xlsm,.pptx" hidden><input type="file" id="in-dir" webkitdirectory multiple hidden>
+<input type="file" id="in-files" multiple accept=".xlsx,.xlsm,.pptx,.pdf" hidden><input type="file" id="in-dir" webkitdirectory multiple hidden>
 <script>
 const $=s=>document.querySelector(s), H={'X-Labtrace':'1'};
 let ITEMS=[], SEL=-1, FILTER='전체', STATE={exps:[]}, LASTQ='';
@@ -360,10 +371,10 @@ async function run(q){q=(q||'').trim();if(!q)return;$('#q').value=q;LASTQ='';set
   if(r.mode==='clarify'){rightMsg('조금 더 알려 주세요',`<div class="answer"><p>❓ ${esc(r.message)}</p></div>`);return}
   rightMsg('사용법',`<div class="answer"><pre>${esc(r.text)}</pre></div>`)}
 async function recent(){setMain(false);interp(null);FILTER='전체';LASTQ='';const r=await api('/api/recent');ITEMS=r.items;filters();
-  $('#interp').innerHTML='최근 추가한 자료';list('아직 추가한 자료가 없습니다. 엑셀·PPT를 이 창에 끌어다 놓으세요.');if(ITEMS.length)pick(0);else welcome()}
+  $('#interp').innerHTML='최근 추가한 자료';list('아직 추가한 자료가 없습니다. 엑셀·PPT·PDF를 이 창에 끌어다 놓으세요.');if(ITEMS.length)pick(0);else welcome()}
 function welcome(){setMain(false);rightMsg('시작하기',`<div class="welcome"><svg width="54" height="54" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0f5e57"/><circle cx="14" cy="14" r="7" fill="none" stroke="#fff" stroke-width="3"/><path d="M19 19l6 6" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/></svg>
   <h2>예전 자료를 바로 찾고, 바로 정리합니다</h2><p>위 검색창에 평소 말투로 물어보세요. 결과를 누르면 이 자리에 그 파일 화면이 열립니다.</p>
-  <div class="drop-card"><div class="big">📂 엑셀·PPT 파일이나 폴더를 이 창에 끌어다 놓으세요</div><p>원본은 그대로 두고, 이 PC 안의 자료함에 복사해 바로 검색할 수 있게 만듭니다.</p>
+  <div class="drop-card"><div class="big">📂 엑셀·PPT·PDF 파일이나 폴더를 이 창에 끌어다 놓으세요</div><p>원본은 그대로 두고, 이 PC 안의 자료함에 복사해 바로 검색할 수 있게 만듭니다.</p>
   <button class="btn pri" onclick="$('#pop').classList.add('on')">＋ 자료 추가</button></div></div>`)}
 // ---------------- 업로드(끌어다 놓기)
 function toast(lines,keep){const t=$('#toast');t.innerHTML=lines.map(([s,m,c])=>`<div class="ln"><span class="st ${c}">${esc(s)}</span><span>${esc(m)}</span></div>`).join('');
