@@ -11,9 +11,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LABTRACE_NO_LOG=1
 
 # PPTX '원본 모양' 미리 보기용 오피스 엔진(LibreOffice Impress) + PDF→이미지(poppler) + 한글 글꼴(나눔).
-# 이미지가 수백 MB 커진다. 빌더의 용량·빌드 시간 제한에 걸리면 --build-arg WITH_OFFICE=0 으로 빼면 된다
-# (그때는 PPT가 '단순 재현'으로 보이고, 화면에 그 사실이 표시된다).
-ARG WITH_OFFICE=1
+# 이미지가 수백 MB 커진다. 기본값은 0: LibreOffice가 끌어오는 Debian libxml2(CVE-2026-6653, Critical, bookworm·trixie 미패치)가
+# Be My Agent 빌더 취약점 검사에서 반려되기 때문이다. 이때 PPT는 '단순 재현'으로 보이고 화면에 그 사실이 표시된다.
+# MCP 도구 결과에는 영향이 없다. 로컬에서 원본 모양이 필요하면 --build-arg WITH_OFFICE=1.
+ARG WITH_OFFICE=0
 RUN if [ "$WITH_OFFICE" = "1" ]; then \
       apt-get update && \
       apt-get install -y --no-install-recommends libreoffice-impress poppler-utils fonts-nanum && \
