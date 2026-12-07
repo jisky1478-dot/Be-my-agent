@@ -7,12 +7,16 @@
 > - **캘린더 · 구간 정리 탭**: 파일 날짜(이름의 날짜, 없으면 수정일 — 화면에 ⓜ로 구분)로 달력에 표시. 날짜 클릭 = 그날 파일, 두 날짜 클릭 = 그 기간 정리.
 > - **구간 정리 개편**: 한눈에 보기 → 날짜별 흐름과 문서 요지(PPT 제목 흐름·엑셀 숫자 열 통계·신호어 문장 원문 발췌) → 여러 문서에 함께 나온 주제 → 확인할 점(수정일 기준 문서·읽지 못한 파일).
 > - **영향·시뮬레이션 탭 제거**(웹 화면에서만). 기능 자체와 MCP 도구(`where_to_fix`, `preview_correction`)는 그대로 남아 있습니다.
-> - ⚠ 확인 범위: LibreOffice 렌더링·진행률·캘린더는 Linux Chromium에서 화면으로 확인했습니다. **Windows의 PowerPoint 변환과 Docker 이미지 빌드(LibreOffice 포함)는 이 개발 환경에서 실행하지 못했습니다.**
+> - ⚠ 확인 범위: LibreOffice 렌더링·진행률·캘린더는 Linux Chromium에서 화면으로 확인했습니다. Docker 이미지 빌드(`WITH_OFFICE=1`·`0`)는 GitHub Actions에서 실행해 통과했습니다(`docs/VERIFICATION.md`). **Windows의 PowerPoint 변환은 아직 확인하지 못했습니다.**
+>
+> **배포(Docker) 기본값 변경 (2026-12-07)** — 빌더 운영자 검수 대응
+> - **`WITH_OFFICE` 기본값 `1` → `0`**: LibreOffice가 함께 설치하는 Debian `libxml2`의 Critical 취약점(CVE-2026-6653, bookworm·trixie 미패치)으로 MCP 릴리즈 검수가 반려되었습니다. 이제 기본 이미지에는 LibreOffice·poppler·나눔 글꼴이 없어 **웹의 PPT 미리 보기는 '단순 재현'**으로 표시됩니다(화면에 고지). MCP 도구 결과에는 영향이 없습니다(데모 PDF는 pypdf로 읽음). 원본 모양이 필요하면 `docker build --build-arg WITH_OFFICE=1 .` — 단, 이 이미지는 빌더 검수를 통과하지 못합니다.
+> - **컨테이너가 `--readonly-web`으로 실행**: 공개 배포에서 무인증 쓰기(`/approve`, `/rescan`, `/notify`, `/api/upload`)를 막아 심사 기간 데모 상태를 고정합니다. 웹 화면의 `+ 자료 추가` 버튼과 끌어다 놓기는 숨겨지고 '☁ 읽기 전용 데모 모드'로 표시됩니다. 로컬 PC 실행(`run_labtrace.bat`, `serve`)과 MCP 도구(원래 읽기 전용)는 영향이 없습니다.
 
 
 > **2026 비 마이 에이전트(Be My Agent) 공모전 배포 모드(v0.8)**: 원격 **MCP Streamable HTTP (`/mcp`)** + **합성 데모 데이터 자동 프리로드(`--preload-demo`)** + 빌더 `Git 소스 빌드`용 [`Dockerfile`](Dockerfile)(포트 `8000`)을 지원합니다. 빌더 에디터 연결·시스템 프롬프트·기획서 재현 시나리오는 [`docs/COMPETITION_GUIDE.md`](docs/COMPETITION_GUIDE.md)를 참고하세요.
 > ```bash
-> python -m labtrace --home labhome_cloud cloud-serve --host 0.0.0.0 --port 8000 --preload-demo
+> python -m labtrace --home labhome_cloud cloud-serve --host 0.0.0.0 --port 8000 --preload-demo --readonly-web
 > ```
 
 ## 왜 만드는가 (정체성)
