@@ -96,7 +96,7 @@ def to_text(res: dict) -> str:
         L.append(f"  파일: {h['files']['report']}" + ("" if h["files"]["exists"] else " (아직 생성 안 됨)"))
     ext = res.get("external") or []
     if ext:
-        L.append(f"\n■ 폴더 자료 {len(ext)}곳 — labtrace가 만든 파일이 아니므로 자동 갱신되지 않습니다. 직접 확인·수정하세요.")
+        L.append(f"\n■ 폴더 자료 {len(ext)}곳 — labtrace가 만든 파일이 아니므로 자동 갱신되지 않습니다. 직접 확인·수정이 필요합니다.")
         L.append("  (신뢰 등급 — 직접: 의존 그래프로 연결 / 추정: 같은 ID 문자열 일치 / 모호: 짧은 이름이라 다른 뜻일 수 있음)")
         for d in ext:
             flag = f" {d['role'].removeprefix('폴더 자료').strip()}" if d["role"] != "폴더 자료" else ""
