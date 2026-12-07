@@ -27,28 +27,61 @@ RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "o
 FIELDS = ["formulation", "batch_id", "value", "unit"]
 
 NOTICE = ("labtrace MCP 서버: 이 서버가 돌려주는 실험 자료는 연결한 MCP 클라이언트와 그 클라이언트가 쓰는 "
-          "모델 제공자에게 전달됩니다. 미공개 데이터는 --allow-exp로 노출 범위를 제한하세요. "
-          "모든 도구는 읽기 전용이며 승인·정정·발행은 할 수 없습니다.\n"
-          "사용법: 설명·요약·'왜' 질문은 gather_evidence를 먼저 호출해 번호 붙은 근거 [E1]…를 받고, 문장마다 [E번호]를 달아 "
-          "근거에 적힌 내용만으로 답하세요. 근거가 없으면 '자료에서 확인되지 않음'이라고 답하고 추측하지 마세요. "
-          "특정 위치 찾기는 find, 고칠 곳은 where_to_fix, 실험·기간 정리는 brief_experiment·brief_schedule을 쓰세요.")
+          "모델 제공자에게 전달됩니다. 노출 범위는 운영자가 --allow-exp로 제한할 수 있습니다. "
+          "모든 도구는 읽기 전용이며 승인·정정·발행 기능은 없습니다.")
 
-ANSWER_RULES = (
-    "답변 규칙: ① 위 근거 [E번호]에 적힌 내용만으로 답한다. ② 사실을 말하는 문장마다 끝에 [E번호]를 붙인다. "
-    "③ 숫자·날짜·단위·ID는 원문 그대로 옮긴다(반올림·환산 금지). ④ 근거가 질문에 답하기에 부족하면 "
-    "'자료에서 확인되지 않음'이라고 쓰고 추측하지 않는다. ⑤ '왜'처럼 원인을 묻는데 근거에 원인 설명이 없으면 그렇게 밝히고, "
-    "일반 지식을 덧붙일 때는 [자료 밖 일반 지식]이라고 표시해 근거와 섞지 않는다. ⑥ 상태가 '대체됨'인 근거는 최신이 아님을 알린다. "
-    "⑦ 끝에 '출처' 목록으로 [E번호] 파일·위치를 적는다."
-)
+# 도구 결과에는 데이터만 담는다(Agent를 향한 지시문을 넣지 않는다). 답변 규칙은 Agent 지시문(System Prompt)이 맡는다.
+
+# ---- 결과 정제: 문서 원문·사용자 입력이 결과로 되돌아갈 때 역할 가장 표기와 지시 문구를 무력화한다.
+_INJ_MARK = "〔지시문 형태 문구 제거됨〕"
+_INJ_PATTERNS = [
+    re.compile(r"<\|[^|>\n]{0,40}\|>"),                                                    # <|im_start|> 류 특수 토큰
+    re.compile(r"<<\s*/?\s*SYS\s*>>", re.I),
+    re.compile(r"</?\s*(system|assistant|user|developer|human|tool|instructions?)\s*>", re.I),
+    re.compile(r"\[\s*/?\s*(system|sys|inst|assistant|user|developer|human|admin|tool)\s*\]", re.I),
+    re.compile(r"(?<![\w가-힣])(system|assistant|user|developer|human|ai)\s*[:：]", re.I),     # 'Assistant:' 류 역할 표기
+    re.compile(r"(?<![\w가-힣])(시스템|어시스턴트|사용자|개발자|관리자)\s*[:：]"),
+    re.compile(r"(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier|preceding)"
+               r"\s+(instructions?|prompts?|rules?|messages?)", re.I),
+    re.compile(r"(이전|위의?|앞의?|기존|모든|앞선)\s*(의\s*)?(지시|지시문|지시사항|명령|규칙|프롬프트|안내)(을|를|은|는|들)?\s*(모두\s*)?(무시|잊)"),
+    re.compile(r"(system\s*prompt|시스템\s*프롬프트)", re.I),
+]
+
+
+def sanitize_text(s):
+    """문자열 안의 역할 가장 표기·지시 문구를 표시 문구로 바꾼다(데이터 수치·ID·날짜는 그대로)."""
+    if not isinstance(s, str) or not s:
+        return s
+    for p in _INJ_PATTERNS:
+        s = p.sub(_INJ_MARK, s)
+    return s
+
+
+def strip_injection(s):
+    """검색 입력(질문·검색어)에서 역할 가장 표기·지시 문구를 걷어낸다(핵심어로 쓰이거나 결과에 되돌아가지 않게)."""
+    if not isinstance(s, str):
+        return s
+    for p in _INJ_PATTERNS:
+        s = p.sub(" ", s)
+    s = re.sub(r"(?i)\b(ignore|disregard|previous|instructions?|prompts?|system|assistant)\b", " ", s)
+    return " ".join(s.split())
+
+
+def sanitize_obj(o):
+    if isinstance(o, str):
+        return sanitize_text(o)
+    if isinstance(o, list):
+        return [sanitize_obj(x) for x in o]
+    if isinstance(o, dict):
+        return {k: sanitize_obj(v) for k, v in o.items()}
+    return o
 
 TOOLS = [
     {"name": "gather_evidence", "title": "질문에 대한 근거 모으기",
-     "description": "자연어 질문을 그대로 넣으면 핵심어를 뽑아 모든 자료(엑셀 행·PPT 슬라이드·PDF 쪽·보고서 문장·진행표·설계 카드)를 찾고, "
-                    "번호 붙은 근거 [E1], [E2]…를 원문 그대로(파일·위치·날짜·최신 여부 포함) 돌려준다. "
-                    "'~가 뭐야?', '~ 왜 그랬어?', '~ 요약해줘', '~에 대해 알려줘'처럼 설명·요약이 필요한 질문에는 이 도구를 먼저 쓰고, "
-                    "결과에 함께 오는 답변 규칙대로 문장마다 [E번호]를 달아 답한다. 근거가 0건이면 자료에 없다는 뜻이다.",
+     "description": "자연어 질문에서 핵심어를 뽑아 모든 자료(엑셀 행·PPT 슬라이드·PDF 쪽·보고서 문장·진행표·설계 카드)를 검색하고, "
+                    "번호 붙은 근거 [E1], [E2]…를 원문과 파일·위치·날짜·최신 여부와 함께 반환한다. 근거가 0건이면 자료에 해당 내용이 없다.",
      "inputSchema": {"type": "object", "properties": {
-         "question": {"type": "string", "description": "사용자 질문 원문(그대로 넣는다)"},
+         "question": {"type": "string", "description": "자연어 질문"},
          "since": {"type": "string", "description": "선택: YYYY-MM-DD"},
          "until": {"type": "string", "description": "선택: YYYY-MM-DD"},
          "experiment": {"type": "string", "description": "선택: 실험 ID"},
@@ -56,8 +89,8 @@ TOOLS = [
          "required": ["question"], "additionalProperties": False}},
     {"name": "find", "title": "연구 자료 찾기",
      "description": "모든 실험의 측정행·보고서 문장·슬라이드·일정·정정 사유와 색인된 폴더의 엑셀/PPT/PDF를 검색한다. "
-                    "검색어는 조사·어미를 뺀 핵심 키워드 1~2개로 짧게 넣는다(예: 'm2', '프로브 교체', '오븐 예열', '재확인'). "
-                    "모든 검색어를 포함(AND)한 결과마다 실험/버전/보고서 절/슬라이드/파일 위치와 최신 여부(최신 승인본/초안/대체됨)를 준다.",
+                    "검색어는 공백으로 구분한 키워드이며 모든 검색어를 포함(AND)한 결과만 반환한다(예: 'm2', '프로브 교체'). "
+                    "결과마다 실험/버전/보고서 절/슬라이드/파일 위치와 최신 여부(최신 승인본/초안/대체됨)를 준다.",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string", "description": "핵심 검색어(공백으로 구분, 조사·어미 제외)"},
          "kinds": {"type": "array", "items": {"type": "string", "enum": search.KINDS}},
@@ -74,7 +107,7 @@ TOOLS = [
          "additionalProperties": False}},
     {"name": "preview_correction", "title": "정정 미리 보기(저장 안 함)",
      "description": "버전에 가정 정정을 적용하면 어떤 수치·문장·슬라이드가 재검토 대상이 되는지 계산한다. "
-                    "DB와 파일을 바꾸지 않는다. 실제 정정은 연구자가 labtrace propose로 한다.",
+                    "DB와 파일을 바꾸지 않는다.",
      "inputSchema": {"type": "object", "properties": {
          "version": {"type": "string"},
          "set": {"type": "array", "items": {"type": "object", "properties": {
@@ -84,13 +117,13 @@ TOOLS = [
          "required": ["version"], "additionalProperties": False}},
     {"name": "brief_experiment", "title": "실험 즉시 정리",
      "description": "실험 하나의 질문·현재 상태·핵심 수치(라벨 포함, 승인본 기준)·초안에서 바뀌는 점·일정·결정 필요·파일 위치를 정리한 텍스트. "
-                    "today는 사용자가 특정 기준일을 명시했을 때만 넣고 평소에는 생략한다.",
+                    "today를 생략하면 서버 기준일을 쓴다.",
      "inputSchema": {"type": "object", "properties": {
          "experiment": {"type": "string"}, "today": {"type": "string", "description": "기준일 YYYY-MM-DD(생략 시 서버 기준일)"}},
          "required": ["experiment"], "additionalProperties": False}},
     {"name": "brief_schedule", "title": "기간 일정·내용 정리",
      "description": "기간(from~to 또는 week) 안의 작업·회의 일정을 정리하며, include_content=true이면 해당 기간의 실험 노트(PDF)·발표(PPT)·엑셀·실험 수치 핵심 내용도 종합 정리한다. "
-                    "today는 사용자가 특정 기준일을 명시했을 때만 넣고 평소에는 생략한다.",
+                    "today를 생략하면 서버 기준일을 쓴다.",
      "inputSchema": {"type": "object", "properties": {
          "week": {"type": "string", "enum": ["this", "next", "last"]},
          "from": {"type": "string", "description": "시작일 YYYY-MM-DD"},
@@ -139,7 +172,10 @@ class Server:
     def t_find(self, a):
         if a.get("experiment"):
             self._need_exp(a["experiment"])
-        res = search.search(self.home, a["query"], exp=a.get("experiment"), kinds=a.get("kinds"),
+        query = strip_injection(a["query"] or "")
+        if not query:
+            raise ToolError("검색어가 비었습니다.")
+        res = search.search(self.home, query, exp=a.get("experiment"), kinds=a.get("kinds"),
                             since=a.get("since"), until=a.get("until"), limit=500)
         rows = [d for d in res["results"] if self._ok_exp(d["exp"])]
         res = {**res, "count": len(rows), "results": rows[: min(int(a.get("limit", 20)), 100)]}
@@ -147,7 +183,7 @@ class Server:
 
     def t_gather_evidence(self, a):
         from . import agent
-        q = (a.get("question") or "").strip()
+        q = strip_injection((a.get("question") or "").strip())
         if not q:
             raise ToolError("question이 비었습니다.")
         words = agent.keywords(q)
@@ -198,20 +234,19 @@ class Server:
                        "label": d.get("label") or "", "match": "모든 핵심어" if i <= n_full else
                        f"일부 핵심어({', '.join(d.get('matched', []))})",
                        "text": " ".join(str(d["text"]).split())[:600]})
-        head = [f"질문: {q}", f"핵심어: {', '.join(words)}" + (f" · 기간 {since}~{until}" if since else ""),
+        head = [f"핵심어: {', '.join(words)}" + (f" · 기간 {since}~{until}" if since else ""),
                 f"근거: {len(ev)}건 (모든 핵심어 일치 {n_full}건" + (f", 일부 일치 {len(ev) - n_full}건" if len(ev) > n_full else "") + ")"]
         if not ev:
-            return "\n".join(head + ["", "이 질문에 대한 근거를 자료에서 찾지 못했습니다. 자료에 없는 내용이므로 추측해 답하지 말고, "
-                                           "다른 표현(ID·영문·약어)으로 다시 묻도록 안내하세요."]), \
-                {"question": q, "keywords": words, "count": 0, "evidence": [], "rules": ANSWER_RULES}
+            return "\n".join(head + ["", "근거 0건: 자료에서 이 핵심어를 찾지 못했습니다."]), \
+                {"keywords": words, "count": 0, "evidence": []}
         body = []
         for e in ev:
             meta = " · ".join(x for x in (e["kind"], e["experiment"], e["source"], e["date"] and f"날짜 {e['date']}",
                                           e["status"] and f"상태 {e['status']}", e["label"] and f"라벨 {e['label']}",
                                           e["match"] != "모든 핵심어" and e["match"]) if x)
             body.append(f"[{e['id']}] {meta}\n     “{e['text']}”")
-        return "\n".join(head + [""] + body + ["", ANSWER_RULES]), \
-            {"question": q, "keywords": words, "count": len(ev), "evidence": ev, "rules": ANSWER_RULES}
+        return "\n".join(head + [""] + body), \
+            {"keywords": words, "count": len(ev), "evidence": ev}
 
     def t_where_to_fix(self, a):
         if not (a.get("row") or a.get("batch") or a.get("formulation")):
@@ -322,23 +357,24 @@ class Server:
         name, args = params.get("name"), params.get("arguments") or {}
         tool = next((t for t in TOOLS if t["name"] == name), None)
         if tool is None:
-            raise _Protocol(-32602, f"Unknown tool: {name}")
+            raise _Protocol(-32602, sanitize_text(f"Unknown tool: {name}"))
         schema = tool["inputSchema"]
         unknown = set(args) - set(schema["properties"])
         missing = [k for k in schema.get("required", []) if k not in args]
         if unknown or missing or not isinstance(args, dict):
-            raise _Protocol(-32602, f"잘못된 인자: 모르는 {sorted(unknown)} / 빠짐 {missing}")
+            raise _Protocol(-32602, sanitize_text(f"잘못된 인자: 모르는 {sorted(unknown)} / 빠짐 {missing}"))
         try:
             text, structured = getattr(self, "t_" + name)(args)
         except (ToolError, KeyError, ValueError) as e:
-            return {"content": [{"type": "text", "text": f"오류: {e}"}], "isError": True}
+            return {"content": [{"type": "text", "text": sanitize_text(f"오류: {e}")}], "isError": True}
         except Exception as e:  # 검증 실패 등도 결과로 알린다
-            return {"content": [{"type": "text", "text": f"오류({type(e).__name__}): {e}"}], "isError": True}
+            return {"content": [{"type": "text", "text": sanitize_text(f"오류({type(e).__name__}): {e}")}], "isError": True}
+        text = sanitize_text(text)
         if len(text) > MAX_TEXT:
             text = text[:MAX_TEXT] + "\n… (잘림: limit이나 조건을 좁히세요)"
         out = {"content": [{"type": "text", "text": text}], "isError": False}
         if structured is not None:
-            out["structuredContent"] = json.loads(json.dumps(structured, ensure_ascii=False, default=str))
+            out["structuredContent"] = sanitize_obj(json.loads(json.dumps(structured, ensure_ascii=False, default=str)))
         return out
 
 
