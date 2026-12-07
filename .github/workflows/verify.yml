@@ -42,7 +42,17 @@ jobs:
         run: docker run --rm labtrace:ci sh -c 'fc-list :lang=ko family | head -5; test -n "$(fc-list :lang=ko)"'
 
       - name: Start container
-        run: docker run -d --name lt -p 8000:8000 labtrace:ci
+        # 업로드·렌더링 시험용: 기본 CMD의 --readonly-web 없이 실행(배포 이미지 기본값은 아래 단계에서 따로 확인)
+        run: docker run -d --name lt -p 8000:8000 labtrace:ci python -m labtrace cloud-serve --host 0.0.0.0 --port 8000 --preload-demo
+
+      - name: Default CMD is read-only (upload blocked)
+        run: |
+          docker run -d --name lt_default -p 8001:8000 labtrace:ci
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8001/health >/dev/null && break; sleep 1; done
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/octet-stream' --data-binary 'x' 'http://127.0.0.1:8001/api/upload?name=ci.pptx')
+          echo "기본 CMD 업로드 응답: $code"
+          test "$code" = "403"
+          docker rm -f lt_default
 
       - name: Smoke test
         run: python3 scripts/ci_smoke.py --url http://127.0.0.1:8000 --expect ${{ matrix.office == '1' && 'render' || 'simple' }}
