@@ -38,4 +38,4 @@ RUN python -m labtrace --home /app/demo_home preload-demo && \
 # Be My Agent 빌더(Git 소스 빌드) 규격: 8080 사용 불가 → 기본 포트 8000 사용
 EXPOSE 8000
 
-CMD ["python", "-m", "labtrace", "cloud-serve", "--host", "0.0.0.0", "--port", "8000", "--preload-demo"]
+CMD ["python", "-m", "labtrace", "cloud-serve", "--host", "0.0.0.0", "--port", "8000", "--preload-demo", "--readonly-web"]
