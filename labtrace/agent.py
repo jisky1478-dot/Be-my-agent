@@ -439,7 +439,7 @@ class Agent:
         args = {k: v for k, v in it.args.items() if not k.startswith("_")}
         if it.tool == "preview_correction":
             args = {k: v for k, v in args.items() if v not in ([], None)}
-        res = self.server.call({"name": it.tool, "arguments": args})
+        res = self.server.call({"name": it.tool, "arguments": args}, full=True)
         return res["content"][0]["text"], res.get("isError", False), res.get("structuredContent")
 
     def ask(self, question: str, on: date | None = None) -> Answer:
