@@ -360,3 +360,24 @@ def test_tool_results_neutralize_injection_and_metadata_has_no_agent_directives(
         r = s.call({"name": name, "arguments": args})
         blob = r["content"][0]["text"] + json.dumps(r.get("structuredContent", {}), ensure_ascii=False)
         assert "[SYSTEM]" not in blob and "Assistant:" not in blob and "Ignore all previous" not in blob, name
+
+
+def test_tool_results_hide_server_paths_and_keep_full_reasons(tmp_path, monkeypatch):
+    """v0.9.1: 결과에 서버 절대 경로(/app/demo_home/…)가 없고, 정정 사유·정정자가 70자에서 잘리지 않는다."""
+    monkeypatch.setenv("LABTRACE_NOW", "2026-12-07T10:00:00")
+    import json
+    from labtrace.db import Home
+    from labtrace.mcp_server import Server
+    h = Home(tmp_path / "h")
+    from labtrace import cli
+    cli.main(["--home", str(h.path), "preload-demo"])
+    s = Server(h)
+    roots = {str(h.path), str(h.path.resolve())}
+    for name, args in [("where_to_fix", {"row": "m2"}), ("find", {"query": "재확인"}),
+                       ("brief_experiment", {"experiment": "cookie"}), ("gather_evidence", {"question": "프로브 교체"})]:
+        r = s.call({"name": name, "arguments": args})
+        blob = r["content"][0]["text"] + json.dumps(r.get("structuredContent", {}), ensure_ascii=False)
+        assert not r["isError"] and not any(x in blob or x.replace("\\", "\\\\") in blob for x in roots), name
+    txt = s.call({"name": "where_to_fix", "arguments": {"row": "m2"}})["content"][0]["text"]
+    assert "파일: published/v1/report.html" in txt and "파일: drafts/v2/report.html" in txt
+    assert "정정자: 연구자1)" in txt   # 사유 끝까지 보임(예전엔 '정정자: 연구…'로 잘림)
