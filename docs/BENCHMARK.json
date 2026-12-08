@@ -1,0 +1,261 @@
+{
+ "spec": "Linux x86_64 · CPU 4코어 · Python 3.13.18 · labtrace 0.9.4",
+ "ingest": [
+  {
+   "file": "서식_확인.xlsx",
+   "desc": "엑셀(서식)",
+   "bytes": 5314,
+   "ms": 8.9,
+   "status": "추가됨",
+   "chunks": 11
+  },
+  {
+   "file": "원자료_대용량_20000행.xlsx",
+   "desc": "엑셀 20,000행×10열",
+   "bytes": 986263,
+   "ms": 1278.8,
+   "status": "추가됨",
+   "chunks": 20001
+  },
+  {
+   "file": "랩미팅_40장.pptx",
+   "desc": "PPT 40장(표·그림·노트)",
+   "bytes": 378153,
+   "ms": 56.4,
+   "status": "추가됨",
+   "chunks": 80
+  },
+  {
+   "file": "실험노트_100쪽.pdf",
+   "desc": "PDF 100쪽(글자)",
+   "bytes": 185673,
+   "ms": 188.7,
+   "status": "추가됨",
+   "chunks": 300
+  }
+ ],
+ "preview_ms": {
+  "xlsx_row": 377.15753000020413,
+  "pptx_first": 248.19919900005516,
+  "pptx_cached": 247.55805500012684,
+  "pdf_page": 23.020240000050762
+ },
+ "ppt_convert_ms": 1110.1435860000493,
+ "format": [
+  {
+   "loc": "2행",
+   "expected": "12.0",
+   "shown": "12.0",
+   "ok": true
+  },
+  {
+   "loc": "3행",
+   "expected": "3.14",
+   "shown": "3.14",
+   "ok": true
+  },
+  {
+   "loc": "4행",
+   "expected": "15.3%",
+   "shown": "15.3%",
+   "ok": true
+  },
+  {
+   "loc": "5행",
+   "expected": "50%",
+   "shown": "50%",
+   "ok": true
+  },
+  {
+   "loc": "6행",
+   "expected": "1,234,567",
+   "shown": "1,234,567",
+   "ok": true
+  },
+  {
+   "loc": "7행",
+   "expected": "1,234.50",
+   "shown": "1,234.50",
+   "ok": true
+  },
+  {
+   "loc": "8행",
+   "expected": "2026-11-27",
+   "shown": "2026-11-27",
+   "ok": true
+  },
+  {
+   "loc": "9행",
+   "expected": "15",
+   "shown": "15",
+   "ok": true
+  },
+  {
+   "loc": "10행",
+   "expected": "0.375",
+   "shown": "0.375",
+   "ok": true
+  },
+  {
+   "loc": "11행",
+   "expected": "A2-배치",
+   "shown": "A2-배치",
+   "ok": true
+  }
+ ],
+ "queries": [
+  {
+   "q": "프로브 교체 언제였지?",
+   "kind": "단어 2개+어미",
+   "rank": 1,
+   "n": 1,
+   "ms": 59.1,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "프로브교체 기록",
+   "kind": "띄어쓰기 다름",
+   "rank": 1,
+   "n": 1,
+   "ms": 347.9,
+   "tool": "find",
+   "partial": true
+  },
+  {
+   "q": "P/0.5R 마모",
+   "kind": "영문·기호",
+   "rank": 1,
+   "n": 1,
+   "ms": 74.7,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "오븐 예열 지연된 배치 어디 있었지?",
+   "kind": "문장형",
+   "rank": 1,
+   "n": 1,
+   "ms": 685.1,
+   "tool": "find",
+   "partial": true
+  },
+  {
+   "q": "S1-13457 찾아줘",
+   "kind": "측정 ID",
+   "rank": 1,
+   "n": 1,
+   "ms": 50.0,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "젤란검 넣었을 때 탄성 회복률",
+   "kind": "조사·어미 변형",
+   "rank": 1,
+   "n": 1,
+   "ms": 35.8,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "젤란검 0.3%",
+   "kind": "숫자+%",
+   "rank": 1,
+   "n": 1,
+   "ms": 36.0,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "압출 온도 150℃ 대체육",
+   "kind": "단위 기호",
+   "rank": 1,
+   "n": 1,
+   "ms": 36.1,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "대체육 패티 조직감 발표 슬라이드",
+   "kind": "종류 지정(PPT)",
+   "rank": 1,
+   "n": 1,
+   "ms": 1.5,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "이수율 4.2%",
+   "kind": "PDF 숫자",
+   "rank": 1,
+   "n": 1,
+   "ms": 296.7,
+   "tool": "find",
+   "partial": true
+  },
+  {
+   "q": "syneresis 냉장 7일차",
+   "kind": "영문 혼용",
+   "rank": 1,
+   "n": 1,
+   "ms": 48.9,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "냉장보관 이수",
+   "kind": "PDF 띄어쓰기 다름",
+   "rank": 1,
+   "n": 1,
+   "ms": 34.5,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "코코넛 오일 대체 지방 융점",
+   "kind": "단어 4개",
+   "rank": 1,
+   "n": 1,
+   "ms": 36.4,
+   "tool": "find",
+   "partial": false
+  },
+  {
+   "q": "대체지방 겔 융점 PDF에서 찾아줘",
+   "kind": "종류 지정(PDF)+붙여쓰기",
+   "rank": 1,
+   "n": 1,
+   "ms": 3.5,
+   "tool": "find",
+   "partial": false
+  }
+ ],
+ "negatives": [
+  {
+   "q": "카라기난 2% 겔 강도",
+   "n": 20,
+   "partial": true,
+   "top": "실험노트_100쪽.pdf · 73쪽 · 부분 일치 3/4(2%, 겔, 강도)"
+  },
+  {
+   "q": "초고압 처리 600 MPa",
+   "n": 0,
+   "partial": false,
+   "top": ""
+  },
+  {
+   "q": "프로브 교체 오븐 젤란검 융점",
+   "n": 0,
+   "partial": false,
+   "top": ""
+  }
+ ],
+ "bytes": {
+  "src": 3639127,
+  "library": 3639127,
+  "db": 18325504,
+  "cache": 425976
+ },
+ "ppt_mode": "원본 모양(오피스 엔진 이미지)"
+}

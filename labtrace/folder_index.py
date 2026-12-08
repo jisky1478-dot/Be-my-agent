@@ -85,19 +85,78 @@ def _fmt_num(s: str) -> str:
     return f"{x:.10g}"
 
 
+_BUILTIN_NUM = {1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%", 11: "0.00E+00",
+                37: "#,##0 ;(#,##0)", 38: "#,##0 ;(#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;(#,##0.00)", 48: "##0.0E+0"}
+
+
+def _apply_numfmt(raw: str, code: str) -> str:
+    """엑셀 숫자 서식을 화면에 보이는 글자로 바꾼다(자주 쓰는 형식만: 고정 소수·천 단위·백분율·지수·앞뒤 글자).
+    모르는 형식이면 원래 값(_fmt_num)을 그대로 돌려준다 — 틀린 모양을 지어내지 않는다."""
+    try:
+        x = float(raw)
+    except ValueError:
+        return raw
+    if not code or code.lower() == "general":
+        return _fmt_num(raw)
+    secs = code.split(";")
+    sec = secs[0]
+    neg_own = x < 0 and len(secs) > 1 and secs[1].strip() != ""
+    if neg_own:
+        sec = secs[1]
+    sec = re.sub(r"\[[^\]]*\]", "", sec)                      # [Red], [$-412] 등
+    lits = re.findall(r'"([^"]*)"|\\(.)', sec)
+    body = re.sub(r'"[^"]*"|\\.|_.|\*.', "", sec).strip()
+    m = re.search(r"[0#?][0#?,]*(?:\.([0#?]+))?(%?)(E[+-]0+)?", body, re.I)
+    if not m or re.search(r"[ymdhs@]", body, re.I):
+        return _fmt_num(raw)
+    dec = len(m.group(1) or "")
+    pct = "%" in body
+    sci = m.group(3)
+    v = abs(x) if neg_own else x
+    if pct:
+        v *= 100
+    if sci:
+        out = f"{v:.{dec}E}"
+        mant, ex = out.split("E")
+        out = f"{mant}E{int(ex):+0{len(sci) - 1}d}"
+    else:   # 엑셀은 반올림을 0에서 먼 쪽으로 한다(16.25 → 16.3). float 반올림(16.2)과 다르므로 Decimal로
+        from decimal import ROUND_HALF_UP, Decimal
+        dv = Decimal(raw.strip()) * (100 if pct else 1)
+        if neg_own:
+            dv = abs(dv)
+        dv = dv.quantize(Decimal(1).scaleb(-dec), rounding=ROUND_HALF_UP)
+        out = f"{dv:,.{dec}f}" if "," in m.group(0) else f"{dv:.{dec}f}"
+    pre = sec[:sec.find(m.group(0)[0])] if m.group(0) else ""
+    pre_l = "".join(a or b for a, b in re.findall(r'"([^"]*)"|\\(.)', pre))
+    post = sec[sec.find(m.group(0)[0]) + len(m.group(0)):] if m.group(0) else ""
+    post_l = "".join(a or b for a, b in re.findall(r'"([^"]*)"|\\(.)', post)) + ("%" if pct else "")
+    if neg_own and "(" in sec:
+        return f"({pre_l}{out}{post_l})"
+    return f"{pre_l}{out}{post_l}"
+
+
 def _col_letters(ref: str) -> str:
     return re.match(r"[A-Z]+", ref).group(0) if ref and re.match(r"[A-Z]+", ref) else ""
 
 
-def iter_xlsx(path: Path):
-    """시트 행을 차례로 낸다: (시트 이름, 행 번호 문자열, [(열 문자, 값)]). 빈 행은 건너뜀."""
+def xlsx_sheet_names(path: Path) -> list[str]:
+    """시트 이름만 빠르게(통합 문서 목차만 읽음)."""
+    with zipfile.ZipFile(path) as z:
+        wbx = ET.fromstring(z.read("xl/workbook.xml"))
+    return [el.get("name") for el in wbx.iter() if _local(el.tag) == "sheet"]
+
+
+def iter_xlsx(path: Path, only_sheet: str | None = None, skip_before: int = 0):
+    """시트 행을 차례로 낸다: (시트 이름, 행 번호 문자열, [(열 문자, 값)]). 빈 행은 건너뜀.
+    값은 엑셀 화면에 보이는 글자에 맞춘다(숫자 서식: 12.0, 15.3%, 1,234 / 날짜). only_sheet·skip_before는
+    미리 보기용: 한 시트만, 앞쪽 행은 값 해석 없이 건너뛰어 큰 시트에서도 빨리 연다."""
     with zipfile.ZipFile(path) as z:
         names = set(z.namelist())
         shared = []
         if "xl/sharedStrings.xml" in names:
             root = ET.fromstring(z.read("xl/sharedStrings.xml"))
             shared = [_text_of(si) for si in root if _local(si.tag) == "si"]
-        date_styles, date1904 = set(), False
+        date_styles, num_styles, date1904 = set(), {}, False
         if "xl/styles.xml" in names:
             st = ET.fromstring(z.read("xl/styles.xml"))
             custom = {}
@@ -110,6 +169,8 @@ def iter_xlsx(path: Path):
                     fid = int(xf.get("numFmtId", 0))
                     if fid in _BUILTIN_DATE or (fid in custom and _is_date_fmt(custom[fid])):
                         date_styles.add(i)
+                    elif fid in custom or fid in _BUILTIN_NUM:
+                        num_styles[i] = custom.get(fid) or _BUILTIN_NUM[fid]
         wbx = ET.fromstring(z.read("xl/workbook.xml"))
         for el in wbx.iter():
             if _local(el.tag) == "workbookPr" and el.get("date1904") in ("1", "true"):
@@ -127,12 +188,15 @@ def iter_xlsx(path: Path):
                 sheets.append((el.get("name"), rels.get(rid)))
         epoch = date(1904, 1, 1) if date1904 else date(1899, 12, 30)
         for sname, target in sheets:
-            if not target or target not in names:
+            if not target or target not in names or (only_sheet is not None and sname != only_sheet):
                 continue
             for _, row in ET.iterparse(z.open(target)):
                 if _local(row.tag) != "row":
                     continue
                 rnum = row.get("r", "?")
+                if skip_before and rnum.isdigit() and int(rnum) < skip_before:
+                    row.clear()
+                    continue
                 cells = []
                 for c in _children(row, "c"):
                     t, sidx = c.get("t"), int(c.get("s", 0))
@@ -148,7 +212,7 @@ def iter_xlsx(path: Path):
                     elif t in ("str", "e"):
                         val = v or ""
                     elif v is not None:
-                        val = _fmt_num(v)
+                        val = _apply_numfmt(v, num_styles[sidx]) if sidx in num_styles else _fmt_num(v)
                         if sidx in date_styles:
                             try:
                                 d = datetime.combine(epoch, datetime.min.time()) + timedelta(days=float(v))
@@ -363,11 +427,34 @@ def read_pdf(path: Path) -> list[dict]:
 # ------------------------------------------------------------------ scan
 
 def _search_text(rel: str, c: dict, kind: str) -> str:
-    """검색용 소문자 글. PDF는 글자 사이에 공백이 끼는 경우가 많아('연구자 1') 공백을 뺀 사본을 덧붙인다."""
-    t = (Path(rel).name + " " + c["loc"] + " " + c["text"]).lower()
+    """검색 보조 글(소문자): 파일 이름·위치 + 본문의 비ASCII 대소문자 사본(필요할 때만).
+    본문 자체는 검색할 때 lower(text)·공백 제거로 비교하므로 여기에 다시 넣지 않는다(색인 DB 크기 절반 이하로).
+    PDF는 글자 사이·줄바꿈 공백이 불규칙해('연구자 1') 공백을 모두 뺀 사본을 덧붙인다."""
+    t = (Path(rel).name + " " + c["loc"]).lower()
+    body = c["text"]
+    if body.lower() != _ascii_lower(body):        # 예: 그리스·라틴 확장 문자 — SQLite lower()는 ASCII만 바꿈
+        t += " \x1f " + body.lower()
     if kind == "PDF":
-        t += " \x1f " + re.sub(r"\s+", "", c["text"].lower())
+        t += " \x1f " + re.sub(r"\s+", "", body.lower())
     return t
+
+
+def _ascii_lower(s: str) -> str:
+    return s.translate(_ASCII_LOWER)
+
+
+_ASCII_LOWER = {i: i + 32 for i in range(65, 91)}
+
+
+def _match_sql(term: str, nospace: bool = False) -> tuple[str, list]:
+    """검색어 하나가 맞는지: 본문 · 보조 글(파일명·위치). 한글처럼 대소문자가 없는 검색어는 lower() 없이 비교(빠름).
+    nospace=True(첫 검색이 0건일 때만): 본문의 공백을 뺀 글과도 비교 → '프로브교체'로 '프로브 교체'를 찾음."""
+    tl = term.lower()
+    body = "lower(c.text)" if re.search(r"[A-Za-z]", tl) else "c.text"
+    if nospace:
+        body = f"replace({body}, ' ', '')"
+        tl = re.sub(r"\s+", "", tl)
+    return f"(instr({body}, ?) > 0 OR instr(c.text_lower, ?) > 0)", [tl, term.lower()]
 
 
 _DATE_PATS = [(r"(20\d\d)[-_.](\d\d)[-_.](\d\d)", lambda m: (m[1], m[2], m[3])),
@@ -536,17 +623,33 @@ def freshness(path: Path, size, mtime) -> str:
 
 
 def search_chunks(home, terms: list[str], exp: str | None = None, kinds=None, since=None, until=None,
-                  exact_tokens: bool = False) -> list[dict]:
+                  exact_tokens: bool = False, max_rows: int | None = None) -> list[dict]:
     """폴더 자료 검색. terms 모두 포함(AND). exact_tokens=True면 각 검색어가 독립 토큰으로 있어야 함(m2≠m20)."""
     init(home)
     if not terms:
         return []
+    out = _search_chunks(home, terms, exp, kinds, since, until, exact_tokens, False, max_rows)
+    if not out:   # 띄어쓰기가 다른 경우(예: '냉장보관' ↔ '냉장 보관')만 공백을 뺀 비교로 한 번 더
+        out = _search_chunks(home, terms, exp, kinds, since, until, exact_tokens, True, max_rows)
+    return out
+
+
+def count_chunks(home, term: str) -> int:
+    """검색어 하나가 나오는 색인 조각 수(부분 일치 순위의 '드문 단어' 가중치용)."""
+    init(home)
+    cond, args = _match_sql(term)
+    return home.one(f"SELECT COUNT(*) AS n FROM ext_chunks c JOIN ext_files f ON f.id=c.file_id "
+                    f"WHERE f.status='색인됨' AND {cond}", args)["n"]
+
+
+def _search_chunks(home, terms, exp, kinds, since, until, exact_tokens, nospace, max_rows):
     sql = ("SELECT c.loc, c.text, c.ord, f.id AS file_id, f.relpath, f.kind, f.size, f.mtime, f.date_hint, s.path AS root, s.experiment_id "
            "FROM ext_chunks c JOIN ext_files f ON f.id=c.file_id JOIN sources s ON s.id=f.source_id WHERE f.status='색인됨'")
     args = []
     for t in terms:
-        sql += " AND instr(c.text_lower, ?) > 0"
-        args.append(t.lower())
+        cond, a = _match_sql(t, nospace)
+        sql += " AND " + cond
+        args += a
     if exp:
         sql += " AND s.experiment_id=?"; args.append(exp)
     if since:
@@ -554,10 +657,16 @@ def search_chunks(home, terms: list[str], exp: str | None = None, kinds=None, si
     if until:
         sql += " AND f.date_hint<=?"; args.append(until)
     out = []
-    for r in home.q(sql + " ORDER BY f.date_hint DESC, f.relpath, c.ord", args):
+    if kinds:
+        sql += " AND f.kind IN (%s)" % ",".join("?" * len(kinds)); args += list(kinds)
+    sql += " ORDER BY f.date_hint DESC, f.relpath, c.ord"
+    if max_rows:
+        sql += f" LIMIT {int(max_rows)}"
+    for r in home.q(sql, args):
         if kinds and r["kind"] not in kinds:
             continue
         hay = (Path(r["relpath"]).name + " " + r["loc"] + " " + r["text"]).lower()
+        hay += " \x1f " + re.sub(r"\s+", "", r["text"].lower())
         if exact_tokens and not all(re.search(rf"(?<![\w]){re.escape(t.lower())}(?![\w])", hay) for t in terms):
             continue
         full = Path(r["root"]) / r["relpath"]

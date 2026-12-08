@@ -95,7 +95,9 @@ def _strip_josa(tok: str, known=None) -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    return re.findall(r"[A-Za-z0-9가-힣][\w\-.]*", text)
+    # 숫자 뒤 단위 기호(%, ℃, ‰)는 붙여 둔다: '4.2%'가 '4.2'로 잘리면 14.2·24.2 같은 숫자에도 걸린다
+    return [t.rstrip(".") if not re.search(r"\d\.\d", t) else t
+            for t in re.findall(r"[A-Za-z0-9가-힣][\w\-.]*(?:(?<=\d)[%℃‰])?", text)]
 
 
 def keywords(text: str) -> list[str]:
