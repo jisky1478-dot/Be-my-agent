@@ -23,6 +23,7 @@ from . import __version__, brief as brief_mod, experiments, impact, locate, sche
 SUPPORTED_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 LATEST = "2025-11-25"
 MAX_TEXT = 20000
+RESULT_BUDGET = 5500  # 본문+구조 데이터 합계 상한(빌더의 도구 결과 자르기 6,000자보다 여유 있게)
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 FIELDS = ["formulation", "batch_id", "value", "unit"]
 
@@ -254,7 +255,18 @@ class Server:
         res = locate.locate(self.home, row=a.get("row"), batch=a.get("batch"), formulation=a.get("formulation"))
         res["hits"] = [h for h in res["hits"] if self._ok_exp(h["experiment"])]
         res["external"] = [d for d in res["external"] if self._ok_exp(d["exp"])]
-        return locate.to_text(res), res
+        # 구조 데이터는 본문과 같은 문장을 다시 담지 않는다(빌더는 도구 결과를 본문+구조 데이터 합계 6,000자에서 자름).
+        compact = {
+            "query": res["query"],
+            "hits": [{"experiment": h["experiment"], "version": h["version"], "role": h["role"], "rows": h["rows"],
+                      "slides": h["slides"], "sections": h["sections"],
+                      "report": locate._short_path(h["files"]["report"]),
+                      "elements": [{"id": e["id"], "label": e["label"], "section": e["section"], "slide": e["slide"]}
+                                   for e in h["elements"]]} for h in res["hits"]],
+            "external": [{"kind": d["kind"], "where": d["where"], "exp": d["exp"], "confidence": d["confidence"]}
+                         for d in res["external"]],
+        }
+        return locate.to_text(res), compact
 
     def t_preview_correction(self, a):
         v = versions.get_version(self.home, a["version"])
@@ -374,8 +386,11 @@ class Server:
             text = text[:MAX_TEXT] + "\n… (잘림: limit이나 조건을 좁히세요)"
         out = {"content": [{"type": "text", "text": text}], "isError": False}
         if structured is not None:
-            out["structuredContent"] = sanitize_obj(self._strip_home(
-                json.loads(json.dumps(structured, ensure_ascii=False, default=str))))
+            sc = sanitize_obj(self._strip_home(json.loads(json.dumps(structured, ensure_ascii=False, default=str))))
+            # 빌더는 본문+구조 데이터 합계가 약 6,000자를 넘으면 뒤를 자른다. 본문에 같은 내용이 있으므로
+            # 합계가 예산을 넘으면 구조 데이터를 빼고 본문을 온전히 보낸다(outputSchema를 선언하지 않아 생략 가능).
+            if len(text) + len(json.dumps(sc, ensure_ascii=False)) <= RESULT_BUDGET:
+                out["structuredContent"] = sc
         return out
 
     def _strip_home(self, o):
