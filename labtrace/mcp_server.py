@@ -369,13 +369,39 @@ class Server:
             return {"content": [{"type": "text", "text": sanitize_text(f"오류: {e}")}], "isError": True}
         except Exception as e:  # 검증 실패 등도 결과로 알린다
             return {"content": [{"type": "text", "text": sanitize_text(f"오류({type(e).__name__}): {e}")}], "isError": True}
-        text = sanitize_text(text)
+        text = sanitize_text(self._strip_home(text))
         if len(text) > MAX_TEXT:
             text = text[:MAX_TEXT] + "\n… (잘림: limit이나 조건을 좁히세요)"
         out = {"content": [{"type": "text", "text": text}], "isError": False}
         if structured is not None:
-            out["structuredContent"] = sanitize_obj(json.loads(json.dumps(structured, ensure_ascii=False, default=str)))
+            out["structuredContent"] = sanitize_obj(self._strip_home(
+                json.loads(json.dumps(structured, ensure_ascii=False, default=str))))
         return out
+
+    def _strip_home(self, o):
+        """결과에서 서버 작업 공간의 절대 경로(예: /app/demo_home/)를 떼고 상대 경로만 남긴다."""
+        if isinstance(o, str):
+            for root in self._home_roots():
+                o = o.replace(root + "/", "").replace(root + "\\", "")
+            return o
+        if isinstance(o, list):
+            return [self._strip_home(x) for x in o]
+        if isinstance(o, dict):
+            return {k: self._strip_home(v) for k, v in o.items()}
+        return o
+
+    def _home_roots(self):
+        if not hasattr(self, "_roots"):
+            p = getattr(self.home, "path", None)
+            roots = set()
+            if p is not None:
+                roots.add(str(p))
+                try:
+                    roots.add(str(p.resolve()))
+                except OSError:
+                    pass
+            self._roots = sorted(roots, key=len, reverse=True)
+        return self._roots
 
 
 class _Protocol(Exception):
