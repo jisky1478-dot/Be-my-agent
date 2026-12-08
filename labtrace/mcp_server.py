@@ -17,7 +17,7 @@ import json
 import sys
 from datetime import date
 
-from . import __version__, brief as brief_mod, experiments, impact, locate, schedule, search, versions
+from . import __version__, audit as audit_mod, brief as brief_mod, experiments, impact, locate, schedule, search, versions
 
 SUPPORTED_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 LATEST = "2025-11-25"
@@ -67,6 +67,13 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "week": {"type": "string", "enum": ["this", "next", "last"]},
          "from": {"type": "string"}, "to": {"type": "string"}, "today": {"type": "string"}},
+         "additionalProperties": False}},
+    {"name": "audit_numbers", "title": "숫자 대조(교차 검증)",
+     "description": "색인한 엑셀 정리본·발표 PPT의 표·차트·측정 행 숫자를 승인본/초안 계산값과 표시 자릿수 기준으로 대조해 "
+                    "불일치·초안에서 바뀜·초안과 일치를 파일 위치와 함께 돌려준다. 파일은 고치지 않는다. PDF와 자유 문장 속 숫자는 대조하지 않는다.",
+     "inputSchema": {"type": "object", "properties": {
+         "experiment": {"type": "string", "description": "생략 시 노출 허용된 모든 실험"},
+         "include_ok": {"type": "boolean", "description": "일치 항목도 포함(기본 false)"}},
          "additionalProperties": False}},
     {"name": "list_experiments", "title": "실험 목록",
      "description": "노출 허용된 실험과 최신 승인본/초안, 열린 알림 수.",
@@ -145,6 +152,12 @@ class Server:
             st, en = brief_mod.week_range(on, a.get("week", "this"))
         b = brief_mod.schedule_brief(self.home, st, en, on, allow=self.allow)
         return b["markdown"], None
+
+    def t_audit_numbers(self, a):
+        if a.get("experiment"):
+            self._need_exp(a["experiment"])
+        res = audit_mod.audit(self.home, a.get("experiment"), allow=self.allow, include_ok=bool(a.get("include_ok")))
+        return audit_mod.to_text(res), res
 
     def t_list_experiments(self, a):
         out = []

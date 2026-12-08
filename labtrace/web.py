@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from . import brief as brief_mod, design as design_mod, experiments, folder_index, impact, locate, schedule, search, versions
 from .rawstore import verify_raw
 
-__version__ = "0.7.2"
+__version__ = "0.8.0"
 CODE_ROOT = str(Path(__file__).resolve().parent)
 
 CSS = """body{font-family:'Malgun Gothic',sans-serif;max-width:1100px;margin:1.5em auto;padding:0 1em;color:#222}

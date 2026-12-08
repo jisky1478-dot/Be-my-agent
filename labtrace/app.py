@@ -108,6 +108,19 @@ def locate_items(home, res: dict, query: str = "") -> list[dict]:
     return out + ext
 
 
+AUDIT_ROLE = {"불일치": "⚠ 불일치", "초안에서 바뀜": "초안에서 바뀜", "초안과 일치": "⚠ 승인 전 초안 값", "일치": "일치 ✓ 승인본"}
+
+
+def audit_items(res: dict) -> list[dict]:
+    out = []
+    for x in res["items"]:
+        out.append({"badge": BADGE.get(x["kind"], x["kind"]), "group": x["status"], "title": Path(x["file"]).name,
+                    "date": x["date"], "loc": f"{x['loc']} · {x['what']}", "exp": x["exp_title"],
+                    "text": x["message"], "role": AUDIT_ROLE[x["status"]], "label": f"파일 값 {x['ext']}",
+                    "confidence": "", "pv": _pv(t="file", id=x["file_id"], loc=x["loc"], q=x["ext"])})
+    return out
+
+
 def _md_inner(md: str) -> str:
     html = md_to_html(md, "")
     return html.split("<body>", 1)[1].rsplit("</body>", 1)[0]
@@ -136,6 +149,11 @@ def ask(home, q: str) -> dict:
     if it.tool == "where_to_fix":
         return {"mode": "list", "interp": interp, "items": locate_items(home, ans.structured or {"hits": []}, terms),
                 "count": None, "summary": ans.text.splitlines()[0]}
+    if it.tool == "audit_numbers":
+        from . import audit
+        res = audit.audit(home, shown.get("experiment"), include_ok=True)
+        return {"mode": "list", "interp": interp, "items": audit_items(res), "count": len(res["items"]),
+                "summary": audit.to_text(res).splitlines()[0], "audit": res["summary"]}
     if it.tool in ("brief_experiment", "brief_schedule"):
         return {"mode": "text", "interp": interp, "title": "즉시 정리", "html": _md_inner(ans.text), "plain": ans.text}
     return {"mode": "text", "interp": interp, "title": TOOL_KO.get(it.tool, it.tool),
@@ -226,6 +244,8 @@ main.textmode{grid-template-columns:1fr}main.textmode #left{display:none}
 .tags{margin-top:5px;display:flex;gap:5px;flex-wrap:wrap}
 .tag{font-size:11px;border-radius:5px;padding:1px 6px;background:#efede6;color:#4f5861}
 .tag.warn{background:#fde8e4;color:#9b2d1f}.tag.ok{background:var(--acc2);color:var(--acc)}.tag.draft{background:#fff3d6;color:#8a5a00}
+.audit-sum{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}.as{font-weight:600;font-size:12px;border-radius:6px;padding:2px 8px}
+.as.bad{background:#fde8e4;color:#9b2d1f}.as.dr{background:#fff3d6;color:#8a5a00}.as.ok{background:var(--acc2);color:var(--acc)}.as-n{font-size:12px;color:#6b737b}
 mark{background:var(--hl);color:inherit;border-radius:2px;padding:0 1px}
 #right{display:flex;flex-direction:column;min-height:0;background:var(--panel)}
 #pv-head{display:flex;align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--line);min-height:58px}
@@ -321,7 +341,7 @@ async function loadState(){STATE=await api('/api/state');const s=STATE.stats;
   const c=$('#chips');c.querySelectorAll('.chip').forEach(x=>x.remove());
   const add=(t,q)=>{const b=document.createElement('button');b.className='chip';b.textContent=t;b.onclick=()=>run(q);c.appendChild(b)};
   add('이번 주 일정','이번 주 일정 정리해줘');add('다음 주 마감','다음 주 일정 정리해줘');add('지난 주 일정','지난 주 일정 정리해줘');
-  STATE.exps.forEach(e=>add(e.title+' 정리',e.title+' 실험 정리해줘'));add('실험 목록','실험 목록 보여줘');add('도움말','도움말')}
+  STATE.exps.forEach(e=>add(e.title+' 정리',e.title+' 실험 정리해줘'));add('숫자 대조','숫자 맞는지 확인해줘');add('실험 목록','실험 목록 보여줘');add('도움말','도움말')}
 function setMain(text){$('#main').classList.toggle('textmode',!!text)}
 function interp(i,extra){if(!i){$('#interp').innerHTML='';return}
   const a=Object.entries(i.args||{}).filter(([k,v])=>k!=='limit'&&v!==''&&v!=null).map(([k,v])=>`${esc(k)}=${esc(Array.isArray(v)?v.join(','):(typeof v==='object'?JSON.stringify(v):v))}`).join(' · ');
@@ -365,7 +385,9 @@ async function run(q){q=(q||'').trim();if(!q)return;$('#q').value=q;LASTQ='';set
   if(r.mode==='list'){ITEMS=r.items;LASTQ=(r.interp.args&&r.interp.args.query)||q;filters();
     list('찾지 못했습니다. 다른 표현·약어·ID로 다시 물어보세요.');if(ITEMS.length)pick(0);
     else rightMsg('결과 없음','<div class="welcome"><p>파일명·측정 ID·장비명처럼 자료에 실제로 적힌 단어로 찾아보세요.</p></div>');
-    if(r.partial)interp(r.interp,'<br><b>⚠ 모든 단어가 들어간 자료가 없어, 일부 단어만 맞는 결과를 보여 줍니다.</b>');return}
+    if(r.partial)interp(r.interp,'<br><b>⚠ 모든 단어가 들어간 자료가 없어, 일부 단어만 맞는 결과를 보여 줍니다.</b>');
+    if(r.audit){const a=r.audit;interp(r.interp,`<div class="audit-sum"><span class="as bad">불일치 ${a['불일치']}</span><span class="as dr">초안에서 바뀜 ${a['초안에서 바뀜']}</span><span class="as dr">초안과 일치 ${a['초안과 일치']}</span><span class="as ok">일치 ${a['일치']}</span><span class="as-n">엑셀·PPT의 표·차트·측정 행 숫자를 승인본/초안 계산값과 표시 자릿수 기준으로 맞대어 봤습니다. 파일은 고치지 않습니다.</span></div>`)}
+    return}
   setMain(true);$('#filters').innerHTML='';
   if(r.mode==='text'){$('#pv-head').innerHTML=`<div><div class="t">${esc(r.title)}</div><div class="s">${esc(r.interp.tool_ko)} · ${esc(r.interp.source)}</div></div><div class="acts"><button class="btn" id="a-copy">복사</button><button class="btn" id="a-print">인쇄</button></div>`;
     $('#pv-body').innerHTML=`<div class="answer">${r.html}</div>`;$('#a-copy').onclick=async()=>{await navigator.clipboard.writeText(r.plain);$('#a-copy').textContent='복사됨 ✓'};

@@ -61,6 +61,9 @@ def cmd_demo(home: Home, args):
     lab_folder = home.path.parent / (home.path.name + "_연구실폴더")  # 원본 fixture 대신 복사본을 색인
     if not lab_folder.exists():
         shutil.copytree(fx / "folder_sample", lab_folder)
+    summ = lab_folder / "2026-11_쿠키" / "쿠키경도_정리본_20261130.xlsx"  # 숫자 대조 데모: m4 옮겨 적기 오류(합성)
+    if not summ.exists():
+        shutil.copy2(fx / "audit_demo" / summ.name, summ)
     folder_index.add_source(home, lab_folder / "2026-11_쿠키", "cookie")
     folder_index.add_source(home, lab_folder / "2026-11_겔", "gel")
     folder_index.add_source(home, lab_folder / "랩미팅")  # 여러 실험 공통: 실험 연결 없음
@@ -81,6 +84,9 @@ def cmd_demo(home: Home, args):
     brief_mod.save(home, b)
     print(b["markdown"])
     print(f"\n(정리 소요 {b['elapsed_ms']} ms)")
+    from . import audit
+    print("\n④ 숫자 대조 — audit\n")
+    print(audit.to_text(audit.audit(home)))
 
 
 def main(argv=None):
