@@ -1,4 +1,22 @@
-# labtrace — 연구 자료 추적 에이전트 & MCP 서버 (v0.8, 로컬 PC · Be My Agent 빌더 호환)
+# labtrace — 내 문서(엑셀·PPT·PDF) 찾기·정리 에이전트 & MCP 서버 (v0.9, 로컬 PC · Be My Agent 빌더 호환)
+
+> **v0.9.3 (2026-12-08) — 숫자 대조(교차 검증)**: "숫자 맞는지 확인해줘" → 엑셀 정리본·랩미팅 PPT의 **표·차트·측정 행 숫자**를 승인본/초안 계산값과 표시 자릿수 기준(예: `12.0`은 ±0.05)으로 맞대어 `불일치`(옮겨 적다 틀림 의심) · `초안에서 바뀜`(초안 승인 후 고칠 곳) · `초안과 일치`(승인 전 숫자가 먼저 퍼짐) · `일치`로 나눕니다. 카드를 누르면 그 셀·슬라이드가 열립니다. 파일은 고치지 않습니다. MCP 도구 `audit_numbers`(8번째, 읽기 전용). 한계: PDF·자유 문장 속 숫자는 대조하지 않으며('A 배치 간 SD 2.0 N' 형식만 예외), 열 이름에 반응변수 이름·단위가 없으면 놓칩니다. 데모에는 일부러 넣은 오류 하나(`쿠키경도_정리본_20261203.xlsx` m4 경도 16, 원자료 15)가 있습니다.
+>
+> **v0.9.1 (2026-12-08) — 공모전 배포 점검 반영**
+> - 웹 화면: 어두운 대화형 테마(가운데 큰 둥근 입력창 · 예시 칩 · 카드 없는 답변 · 둥근 보내기 버튼), 모바일 폭 넘침 수정, 알림 `aria-live`·버튼 `aria-label` 추가. 아이디·문구·API는 그대로입니다.
+> - 읽기 전용 배포(`--readonly-web`)에서 홈 안내가 "[＋ 자료 추가]로 올려 보세요"라고 하고 추가 버튼이 보이던 문제 → 읽기 전용임을 알리고 버튼을 숨김.
+> - 검색 결과의 부분 일치 항목에서 위치가 두 번 찍히던 문제("시트 'TA_raw' · 8행 · 시트 'TA_raw' · 8행") 수정.
+> - MCP: 결과에서 서버 작업 공간의 절대 경로(예: `/app/demo_home/`)를 빼고 상대 경로만 반환. `where_to_fix`는 문장을 200자까지 보여 줌(70자에서 정정 사유·정정자가 잘려 빌더 LLM이 "출력이 잘렸다"고 답한 문제).
+>
+> **v0.9 변경 (2026-12-06 사용자 피드백 반영)** — 연구자 전용이 아니라 문서를 다루는 누구나 쓸 수 있게 화면 문구를 바꿨습니다.
+> - **근거 모으기 도구(`gather_evidence`, MCP)**: 빌더·Claude 같은 MCP 클라이언트의 LLM이 "왜?", "뭐야?" 같은 설명형 질문에 답할 때 쓰는 도구. 질문 원문에서 핵심어를 뽑아 번호 붙은 원문 근거 [E1]…(파일·위치·날짜·최신 여부)와 답변 규칙(문장마다 [E번호], 근거 밖 추측 금지, 일반 지식은 따로 표시)을 돌려줍니다.
+> - **PPT 미리 보기를 원본 모양으로**: 슬라이드를 PowerPoint(Windows, 설치 시) 또는 LibreOffice로 실제로 그려 이미지로 보여 줍니다. 표 스타일·병합 셀·셀 색·글꼴 줄바꿈이 원본대로 나옵니다. 검색어 위치는 `글자·검색어 강조` 탭에서 봅니다. 둘 다 없으면 단순 재현으로 보여 주고 그 사실을 화면에 표시합니다.
+> - **업로드 진행률(%)**: 전체 %, 파일별 전송 %·색인 중, 속도(MB/s), 남은 시간. 3개 파일 동시 전송, 지원하지 않는 형식은 보내기 전에 걸러 냄. 30쪽이 넘는 PDF는 `pdftotext`가 있으면 그것으로 읽어 276쪽 PDF 업로드·색인이 약 9초→0.9초(작은 PDF는 띄어쓰기가 더 자연스러운 pypdf 유지).
+> - **캘린더 · 구간 정리 탭**: 파일 날짜(이름의 날짜, 없으면 수정일 — 화면에 ⓜ로 구분)로 달력에 표시. 날짜 클릭 = 그날 파일, 두 날짜 클릭 = 그 기간 정리.
+> - **구간 정리 개편**: 한눈에 보기 → 날짜별 흐름과 문서 요지(PPT 제목 흐름·엑셀 숫자 열 통계·신호어 문장 원문 발췌) → 여러 문서에 함께 나온 주제 → 확인할 점(수정일 기준 문서·읽지 못한 파일).
+> - **영향·시뮬레이션 탭 제거**(웹 화면에서만). 기능 자체와 MCP 도구(`where_to_fix`, `preview_correction`)는 그대로 남아 있습니다.
+> - ⚠ 확인 범위: LibreOffice 렌더링·진행률·캘린더는 Linux Chromium에서 화면으로 확인했습니다. Docker 이미지 빌드(`WITH_OFFICE=1`·`0`)와 컨테이너 시험은 GitHub Actions(`.github/workflows/verify.yml`)에서 실행해 통과했습니다. **Windows의 PowerPoint 변환은 아직 확인하지 못했습니다.**
+
 
 > **2026 비 마이 에이전트(Be My Agent) 공모전 배포 모드(v0.8)**: 원격 **MCP Streamable HTTP (`/mcp`)** + **합성 데모 데이터 자동 프리로드(`--preload-demo`)** + 빌더 `Git 소스 빌드`용 [`Dockerfile`](Dockerfile)(포트 `8000`)을 지원합니다. 빌더 에디터 연결·시스템 프롬프트·기획서 재현 시나리오는 [`docs/COMPETITION_GUIDE.md`](docs/COMPETITION_GUIDE.md)를 참고하세요.
 > ```bash
@@ -37,8 +55,8 @@
 - 자료 위치: `%LOCALAPPDATA%\labtrace`(OneDrive로 동기화되는 '문서' 폴더를 일부러 피했습니다). 화면 아래 "자료함 폴더 열기"로 열 수 있습니다.
 - 종료: 화면 오른쪽 위 ⏻ 버튼. 이 프로그램 폴더를 옮기면 바로가기가 끊기므로, `install_windows.bat`를 다시 실행하세요.
 - 데모(합성 데이터): `run_demo.bat`. 문제 해결용 콘솔 실행: `run_labtrace.bat`.
-- ⚠ 확인 범위: 검색·미리 보기·끌어다 놓기는 Linux의 Chromium에서 화면을 직접 확인하고 테스트했습니다. **Windows 바로가기 생성, Ctrl+Alt+L, Edge 앱 창, 원본 열기(엑셀·파워포인트 실행)는 Windows가 없어 실행하지 못했습니다.**
-- 미리 보기의 한계: PPT는 글자·표·그림 위치를 단순 재현한 것이며, 글꼴·효과·차트 모양은 원본과 다를 수 있습니다. 구형 .xls/.ppt, 한글(.hwp)은 아직 추가할 수 없습니다. PDF는 글자가 들어 있는 PDF만 검색됩니다 — 스캔한 이미지 PDF는 '글자 없음', 암호 PDF는 '읽기 실패'로 표시합니다(글자 인식 OCR 미지원). 2단 편집 논문은 줄 순서가 섞여 문장 단위 검색이 덜 정확할 수 있습니다.
+- ⚠ 확인 범위: 검색·미리 보기·끌어다 놓기는 Linux의 Chromium에서 화면을 직접 확인하고 테스트했습니다. GitHub Actions의 Windows 서버에서 전체 테스트, 한글 이름 파일 업로드, LibreOffice 자동 찾기·원본 모양 렌더링을 실행해 통과했습니다(`docs/VERIFICATION.md`). **PowerPoint로 변환, 바로가기 생성, Ctrl+Alt+L, Edge 앱 창, 원본 열기(엑셀·파워포인트 실행)는 Office가 있는 실제 Windows PC에서 아직 확인하지 못했습니다.**
+- 미리 보기의 한계: PPT는 PowerPoint(설치 시) 또는 LibreOffice가 있으면 실제로 그린 '원본 모양'으로 보여 줍니다. LibreOffice로 그릴 때 원본 글꼴이 PC에 없으면 대체 글꼴로 줄바꿈이 조금 다를 수 있습니다. 둘 다 없으면 글자·표·그림 위치만 단순 재현하며 그 사실을 화면에 표시합니다(무료 LibreOffice를 설치하면 원본 모양으로 바뀝니다). 구형 .xls/.ppt, 한글(.hwp)은 아직 추가할 수 없습니다. PDF는 글자가 들어 있는 PDF만 검색됩니다 — 스캔한 이미지 PDF는 '글자 없음', 암호 PDF는 '읽기 실패'로 표시합니다(글자 인식 OCR 미지원). 2단 편집 논문은 줄 순서가 섞여 문장 단위 검색이 덜 정확할 수 있습니다.
 
 ## 한국어 질문 해석 (v0.5)
 개인 연구 자료는 PC 밖으로 나가지 않아야 합니다. v0.5의 에이전트는 **이 PC 안에서만** 질문을 해석하고 답합니다.
@@ -82,7 +100,8 @@ labtrace --home labhome llm --ollama 모델이름 --test
 
 ## 요구 사항
 - Python 3.10+ (3.13에서 검증), `python-pptx`(덱 생성), `pypdf`(PDF 읽기), `pytest`(테스트). 그 외는 표준 라이브러리(SQLite, http.server).
-- 선택: LibreOffice(`soffice`) + `pdftoppm` — PPTX 렌더링 확인용.
+- 선택(권장): LibreOffice(`soffice`) — PPT를 원본 모양으로 미리 보기. `pdftoppm`·`pdftotext`(poppler) — 슬라이드 이미지와 빠른 PDF 읽기. 없으면 각각 단순 재현·PDF 보기·pypdf로 대체합니다.
+- 환경 변수: `LABTRACE_RENDERER=off|libreoffice|powerpoint`, `LABTRACE_SOFFICE=<soffice 경로>`, `LABTRACE_PDF_ENGINE=pypdf`(pdftotext 끄기).
 
 ```bash
 pip install python-pptx pypdf pytest
@@ -231,7 +250,7 @@ labtrace/
   experiments.py 여러 실험
   search.py     ① 다시 찾기        locate.py ② 고칠 곳 찾기     brief.py ③ 즉시 정리
   folder_index.py 기존 폴더 색인(xlsx·pptx, 읽기 전용)
-  mcp_server.py MCP 서버(stdio, 읽기 전용 도구 6개, 표준 라이브러리)
+  mcp_server.py MCP 서버(stdio·Streamable HTTP, 읽기 전용 도구 7개, 표준 라이브러리)
 scripts/make_folder_sample.py  합성 연구실 폴더 fixture 생성기
 fixtures/       합성 CSV·설계 카드·진행표 (쿠키 경도, 한천 겔 강도), folder_sample/(엑셀·PPT·미지원·깨진 파일)
 tests/          합격 시험·실패 시험
@@ -252,7 +271,7 @@ MCP 클라이언트(예: Claude 데스크톱, Claude Code)에 연결하면 이�
 python -m labtrace --home labhome mcp-serve --allow-exp cookie
 ```
 
-- **읽기 전용**: 도구 6개(find, where_to_fix, preview_correction, brief_experiment, brief_schedule, list_experiments)는 모두 읽기 전용입니다. 승인·정정·발행·반입은 MCP로 할 수 없고, 연구자가 CLI나 웹에서 직접 합니다.
+- **읽기 전용**: 도구 7개(gather_evidence, find, where_to_fix, preview_correction, brief_experiment, brief_schedule, list_experiments)는 모두 읽기 전용입니다. 승인·정정·발행·반입은 MCP로 할 수 없고, 연구자가 CLI나 웹에서 직접 합니다.
 - ⚠ **데이터 전송**: 도구 결과는 연결한 클라이언트와 **그 모델 제공자에게 전달됩니다.** 미공개 데이터는 `--allow-exp`로 범위를 좁히세요. 실험에 연결되지 않은 폴더 자료는 `--include-unlinked-folders`를 줄 때만 노출됩니다.
 - **클라이언트 설정 예시**: 아래 명령은 **이 세션에서 실행해 확인하지 않았습니다.** 각 클라이언트 문서를 확인하세요.
 

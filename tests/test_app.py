@@ -131,7 +131,7 @@ def test_preview_pptx_slide_and_notes(empty):
     r = library.store_upload(empty, "m.pptx", PPTX.read_bytes())
     h = preview.render(empty, {"t": "file", "id": str(r["file_id"]), "loc": "슬라이드 2 발표자 노트", "q": "재확인"})["html"]
     assert h.count("class='slide'") >= 2 and "slide-wrap target" in h and "발표자 노트" in h
-    assert "<mark>재확인</mark>" in h and "<table>" in h and "단순 재현" in h
+    assert "<mark>재확인</mark>" in h and "<table" in h and "단순 재현" in h
 
 
 def test_preview_missing_file_is_flagged(empty):

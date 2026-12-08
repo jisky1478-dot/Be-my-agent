@@ -5,6 +5,10 @@ from pathlib import Path
 
 import pytest
 
+# 기본 테스트는 오피스 엔진(LibreOffice) 변환을 끈다: 테스트마다 백그라운드 변환 프로세스가 뜨지 않게.
+# 렌더링 자체는 tests/test_render.py가 엔진을 켜고 따로 검증한다.
+os.environ.setdefault("LABTRACE_RENDERER", "off")
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 FX = ROOT / "fixtures"

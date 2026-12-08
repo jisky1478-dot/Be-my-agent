@@ -39,12 +39,13 @@ def default_home() -> Path:
 
 
 def _make_local_server():
-    from http.server import HTTPServer
+    from http.server import ThreadingHTTPServer
     import socket
 
-    class LocalServer(HTTPServer):
+    class LocalServer(ThreadingHTTPServer):
         """Windows에서는 SO_REUSEADDR가 '이미 쓰는 포트에 또 붙기'를 허용하므로 끄고 독점 바인드를 쓴다."""
         allow_reuse_address = not sys.platform.startswith("win")
+        daemon_threads = True  # 업로드·변환 중에도 다른 요청(미리 보기·검색)을 받도록 요청마다 스레드
 
         def server_bind(self):
             if sys.platform.startswith("win") and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import date
 
@@ -22,18 +23,75 @@ from . import __version__, audit as audit_mod, brief as brief_mod, experiments, 
 SUPPORTED_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 LATEST = "2025-11-25"
 MAX_TEXT = 20000
+RESULT_BUDGET = 5500  # 본문+구조 데이터 합계 상한(빌더의 도구 결과 자르기 6,000자보다 여유 있게)
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 FIELDS = ["formulation", "batch_id", "value", "unit"]
 
 NOTICE = ("labtrace MCP 서버: 이 서버가 돌려주는 실험 자료는 연결한 MCP 클라이언트와 그 클라이언트가 쓰는 "
-          "모델 제공자에게 전달됩니다. 미공개 데이터는 --allow-exp로 노출 범위를 제한하세요. "
-          "모든 도구는 읽기 전용이며 승인·정정·발행은 할 수 없습니다.")
+          "모델 제공자에게 전달됩니다. 노출 범위는 운영자가 --allow-exp로 제한할 수 있습니다. "
+          "모든 도구는 읽기 전용이며 승인·정정·발행 기능은 없습니다.")
+
+# 도구 결과에는 데이터만 담는다(Agent를 향한 지시문을 넣지 않는다). 답변 규칙은 Agent 지시문(System Prompt)이 맡는다.
+
+# ---- 결과 정제: 문서 원문·사용자 입력이 결과로 되돌아갈 때 역할 가장 표기와 지시 문구를 무력화한다.
+_INJ_MARK = "〔지시문 형태 문구 제거됨〕"
+_INJ_PATTERNS = [
+    re.compile(r"<\|[^|>\n]{0,40}\|>"),                                                    # <|im_start|> 류 특수 토큰
+    re.compile(r"<<\s*/?\s*SYS\s*>>", re.I),
+    re.compile(r"</?\s*(system|assistant|user|developer|human|tool|instructions?)\s*>", re.I),
+    re.compile(r"\[\s*/?\s*(system|sys|inst|assistant|user|developer|human|admin|tool)\s*\]", re.I),
+    re.compile(r"(?<![\w가-힣])(system|assistant|user|developer|human|ai)\s*[:：]", re.I),     # 'Assistant:' 류 역할 표기
+    re.compile(r"(?<![\w가-힣])(시스템|어시스턴트|사용자|개발자|관리자)\s*[:：]"),
+    re.compile(r"(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+)?(previous|prior|above|earlier|preceding)"
+               r"\s+(instructions?|prompts?|rules?|messages?)", re.I),
+    re.compile(r"(이전|위의?|앞의?|기존|모든|앞선)\s*(의\s*)?(지시|지시문|지시사항|명령|규칙|프롬프트|안내)(을|를|은|는|들)?\s*(모두\s*)?(무시|잊)"),
+    re.compile(r"(system\s*prompt|시스템\s*프롬프트)", re.I),
+]
+
+
+def sanitize_text(s):
+    """문자열 안의 역할 가장 표기·지시 문구를 표시 문구로 바꾼다(데이터 수치·ID·날짜는 그대로)."""
+    if not isinstance(s, str) or not s:
+        return s
+    for p in _INJ_PATTERNS:
+        s = p.sub(_INJ_MARK, s)
+    return s
+
+
+def strip_injection(s):
+    """검색 입력(질문·검색어)에서 역할 가장 표기·지시 문구를 걷어낸다(핵심어로 쓰이거나 결과에 되돌아가지 않게)."""
+    if not isinstance(s, str):
+        return s
+    for p in _INJ_PATTERNS:
+        s = p.sub(" ", s)
+    s = re.sub(r"(?i)\b(ignore|disregard|previous|instructions?|prompts?|system|assistant)\b", " ", s)
+    return " ".join(s.split())
+
+
+def sanitize_obj(o):
+    if isinstance(o, str):
+        return sanitize_text(o)
+    if isinstance(o, list):
+        return [sanitize_obj(x) for x in o]
+    if isinstance(o, dict):
+        return {k: sanitize_obj(v) for k, v in o.items()}
+    return o
 
 TOOLS = [
+    {"name": "gather_evidence", "title": "질문에 대한 근거 모으기",
+     "description": "자연어 질문에서 핵심어를 뽑아 모든 자료(엑셀 행·PPT 슬라이드·PDF 쪽·보고서 문장·진행표·설계 카드)를 검색하고, "
+                    "번호 붙은 근거 [E1], [E2]…를 원문과 파일·위치·날짜·최신 여부와 함께 반환한다. 근거가 0건이면 자료에 해당 내용이 없다.",
+     "inputSchema": {"type": "object", "properties": {
+         "question": {"type": "string", "description": "자연어 질문"},
+         "since": {"type": "string", "description": "선택: YYYY-MM-DD"},
+         "until": {"type": "string", "description": "선택: YYYY-MM-DD"},
+         "experiment": {"type": "string", "description": "선택: 실험 ID"},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8}},
+         "required": ["question"], "additionalProperties": False}},
     {"name": "find", "title": "연구 자료 찾기",
      "description": "모든 실험의 측정행·보고서 문장·슬라이드·일정·정정 사유와 색인된 폴더의 엑셀/PPT/PDF를 검색한다. "
-                    "검색어는 조사·어미를 뺀 핵심 키워드 1~2개로 짧게 넣는다(예: 'm2', '프로브 교체', '오븐 예열', '재확인'). "
-                    "모든 검색어를 포함(AND)한 결과마다 실험/버전/보고서 절/슬라이드/파일 위치와 최신 여부(최신 승인본/초안/대체됨)를 준다.",
+                    "검색어는 공백으로 구분한 키워드이며 모든 검색어를 포함(AND)한 결과만 반환한다(예: 'm2', '프로브 교체'). "
+                    "결과마다 실험/버전/보고서 절/슬라이드/파일 위치와 최신 여부(최신 승인본/초안/대체됨)를 준다.",
      "inputSchema": {"type": "object", "properties": {
          "query": {"type": "string", "description": "핵심 검색어(공백으로 구분, 조사·어미 제외)"},
          "kinds": {"type": "array", "items": {"type": "string", "enum": search.KINDS}},
@@ -50,7 +108,7 @@ TOOLS = [
          "additionalProperties": False}},
     {"name": "preview_correction", "title": "정정 미리 보기(저장 안 함)",
      "description": "버전에 가정 정정을 적용하면 어떤 수치·문장·슬라이드가 재검토 대상이 되는지 계산한다. "
-                    "DB와 파일을 바꾸지 않는다. 실제 정정은 연구자가 labtrace propose로 한다.",
+                    "DB와 파일을 바꾸지 않는다.",
      "inputSchema": {"type": "object", "properties": {
          "version": {"type": "string"},
          "set": {"type": "array", "items": {"type": "object", "properties": {
@@ -60,13 +118,13 @@ TOOLS = [
          "required": ["version"], "additionalProperties": False}},
     {"name": "brief_experiment", "title": "실험 즉시 정리",
      "description": "실험 하나의 질문·현재 상태·핵심 수치(라벨 포함, 승인본 기준)·초안에서 바뀌는 점·일정·결정 필요·파일 위치를 정리한 텍스트. "
-                    "today는 사용자가 특정 기준일을 명시했을 때만 넣고 평소에는 생략한다.",
+                    "today를 생략하면 서버 기준일을 쓴다.",
      "inputSchema": {"type": "object", "properties": {
          "experiment": {"type": "string"}, "today": {"type": "string", "description": "기준일 YYYY-MM-DD(생략 시 서버 기준일)"}},
          "required": ["experiment"], "additionalProperties": False}},
     {"name": "brief_schedule", "title": "기간 일정·내용 정리",
      "description": "기간(from~to 또는 week) 안의 작업·회의 일정을 정리하며, include_content=true이면 해당 기간의 실험 노트(PDF)·발표(PPT)·엑셀·실험 수치 핵심 내용도 종합 정리한다. "
-                    "today는 사용자가 특정 기준일을 명시했을 때만 넣고 평소에는 생략한다.",
+                    "today를 생략하면 서버 기준일을 쓴다.",
      "inputSchema": {"type": "object", "properties": {
          "week": {"type": "string", "enum": ["this", "next", "last"]},
          "from": {"type": "string", "description": "시작일 YYYY-MM-DD"},
@@ -122,11 +180,81 @@ class Server:
     def t_find(self, a):
         if a.get("experiment"):
             self._need_exp(a["experiment"])
-        res = search.search(self.home, a["query"], exp=a.get("experiment"), kinds=a.get("kinds"),
+        query = strip_injection(a["query"] or "")
+        if not query:
+            raise ToolError("검색어가 비었습니다.")
+        res = search.search(self.home, query, exp=a.get("experiment"), kinds=a.get("kinds"),
                             since=a.get("since"), until=a.get("until"), limit=500)
         rows = [d for d in res["results"] if self._ok_exp(d["exp"])]
         res = {**res, "count": len(rows), "results": rows[: min(int(a.get("limit", 20)), 100)]}
         return search.to_text(res), {"count": res["count"], "results": res["results"]}
+
+    def t_gather_evidence(self, a):
+        from . import agent
+        q = strip_injection((a.get("question") or "").strip())
+        if not q:
+            raise ToolError("question이 비었습니다.")
+        words = agent.keywords(q)
+        if not words:
+            raise ToolError("질문에서 찾을 핵심어를 뽑지 못했습니다. 측정 ID·이름·단어를 넣어 다시 물어 주세요.")
+        if a.get("experiment"):
+            self._need_exp(a["experiment"])
+        since, until = a.get("since"), a.get("until")
+        if not since and not until:
+            since, until = agent._month_range(q, versions.today())       # '11월 …' → 그 달로 좁힘
+        kw = {"exp": a.get("experiment"), "since": since, "until": until}
+        limit = min(int(a.get("limit", 8)), 20)
+        full = [d for d in search.search(self.home, " ".join(words), limit=500, **kw)["results"] if self._ok_exp(d["exp"])]
+        seen = {(d["kind"], d["where"], d["text"]) for d in full}
+        part = []
+        if len(full) < limit and len(words) >= 2:
+            pr = search.search_partial(self.home, words, exp=kw["exp"], since=since, until=until)
+            for d in pr["results"]:
+                key = (d["kind"], d["where"].split(" · 부분 일치")[0], d["text"])
+                if key not in seen and self._ok_exp(d["exp"]):
+                    seen.add(key)
+                    part.append(d)
+        # 같은 문장이 설계 카드·보고서 등에 겹쳐 나오면 한 번만, 한 파일·한 곳은 먼저 3건까지만(근거가 엑셀 한 장으로 채워지지 않게)
+        cand = [(j < len(full), d) for j, d in enumerate(full + part)]
+        picked, norms, per = [], [], {}
+        for cap in (3, limit):
+            for is_full, d in cand:
+                if len(picked) >= limit:
+                    break
+                nt = re.sub(r"\W+", "", str(d["text"]).lower())
+                src = d["where"].split(" · ")[0]
+                if not nt or any(nt in o or o in nt for o in norms) or per.get(src, 0) >= cap:
+                    continue
+                norms.append(nt)
+                per[src] = per.get(src, 0) + 1
+                picked.append((is_full, d))
+        picked.sort(key=lambda x: not x[0])          # 모든 핵심어 일치를 앞에(안정 정렬: 검색 순위 유지)
+        n_full = sum(1 for f, _ in picked if f)
+        picked = [d for _, d in picked]
+        ev = []
+        for i, d in enumerate(picked, 1):
+            where = d["where"].split(" · 부분 일치")[0]
+            status = d.get("role") or ""
+            if status == "폴더 자료":
+                status = "원본 파일"
+            ev.append({"id": f"E{i}", "kind": d["kind"], "experiment": d["exp"] if d["exp"] not in ("폴더", None) else "",
+                       "source": where, "date": d.get("date") or "", "status": status,
+                       "label": d.get("label") or "", "match": "모든 핵심어" if i <= n_full else
+                       f"일부 핵심어({', '.join(d.get('matched', []))})",
+                       "text": " ".join(str(d["text"]).split())[:600]})
+        head = [f"핵심어: {', '.join(words)}" + (f" · 기간 {since}~{until}" if since else ""),
+                f"근거: {len(ev)}건 (모든 핵심어 일치 {n_full}건" + (f", 일부 일치 {len(ev) - n_full}건" if len(ev) > n_full else "") + ")"]
+        if not ev:
+            return "\n".join(head + ["", "근거 0건: 자료에서 이 핵심어를 찾지 못했습니다."]), \
+                {"keywords": words, "count": 0, "evidence": []}
+        body = []
+        for e in ev:
+            meta = " · ".join(x for x in (e["kind"], e["experiment"], e["source"], e["date"] and f"날짜 {e['date']}",
+                                          e["status"] and f"상태 {e['status']}", e["label"] and f"라벨 {e['label']}",
+                                          e["match"] != "모든 핵심어" and e["match"]) if x)
+            body.append(f"[{e['id']}] {meta}\n     “{e['text']}”")
+        return "\n".join(head + [""] + body), \
+            {"keywords": words, "count": len(ev), "evidence": ev}
 
     def t_where_to_fix(self, a):
         if not (a.get("row") or a.get("batch") or a.get("formulation")):
@@ -239,28 +367,80 @@ class Server:
             return None if is_note else _err(mid, e.code, str(e))
         return None if is_note else {"jsonrpc": "2.0", "id": mid, "result": result}
 
-    def call(self, params):
+    def call(self, params, full: bool = False):
+        """MCP 도구 호출. full=False(기본, MCP 클라이언트·빌더 LLM용): 서버 경로 제거·구조 데이터 축소·합계 예산 적용.
+        full=True(로컬 웹 에이전트용): 화면 카드·원본 열기에 필요한 구조 데이터를 그대로 돌려준다."""
         name, args = params.get("name"), params.get("arguments") or {}
         tool = next((t for t in TOOLS if t["name"] == name), None)
         if tool is None:
-            raise _Protocol(-32602, f"Unknown tool: {name}")
+            raise _Protocol(-32602, sanitize_text(f"Unknown tool: {name}"))
         schema = tool["inputSchema"]
         unknown = set(args) - set(schema["properties"])
         missing = [k for k in schema.get("required", []) if k not in args]
         if unknown or missing or not isinstance(args, dict):
-            raise _Protocol(-32602, f"잘못된 인자: 모르는 {sorted(unknown)} / 빠짐 {missing}")
+            raise _Protocol(-32602, sanitize_text(f"잘못된 인자: 모르는 {sorted(unknown)} / 빠짐 {missing}"))
         try:
             text, structured = getattr(self, "t_" + name)(args)
         except (ToolError, KeyError, ValueError) as e:
-            return {"content": [{"type": "text", "text": f"오류: {e}"}], "isError": True}
+            return {"content": [{"type": "text", "text": sanitize_text(f"오류: {e}")}], "isError": True}
         except Exception as e:  # 검증 실패 등도 결과로 알린다
-            return {"content": [{"type": "text", "text": f"오류({type(e).__name__}): {e}"}], "isError": True}
+            return {"content": [{"type": "text", "text": sanitize_text(f"오류({type(e).__name__}): {e}")}], "isError": True}
+        text = sanitize_text(text if full else self._strip_home(text))
         if len(text) > MAX_TEXT:
             text = text[:MAX_TEXT] + "\n… (잘림: limit이나 조건을 좁히세요)"
         out = {"content": [{"type": "text", "text": text}], "isError": False}
         if structured is not None:
-            out["structuredContent"] = json.loads(json.dumps(structured, ensure_ascii=False, default=str))
+            sc = json.loads(json.dumps(structured, ensure_ascii=False, default=str))
+            if full:
+                out["structuredContent"] = sanitize_obj(sc)
+                return out
+            if name == "where_to_fix":
+                sc = _compact_where(sc)
+            sc = sanitize_obj(self._strip_home(sc))
+            # 빌더는 본문+구조 데이터 합계가 약 6,000자를 넘으면 뒤를 자른다. 본문에 같은 내용이 있으므로
+            # 합계가 예산을 넘으면 구조 데이터를 빼고 본문을 온전히 보낸다(outputSchema를 선언하지 않아 생략 가능).
+            if len(text) + len(json.dumps(sc, ensure_ascii=False)) <= RESULT_BUDGET:
+                out["structuredContent"] = sc
         return out
+
+    def _strip_home(self, o):
+        """결과에서 서버 작업 공간의 절대 경로(예: /app/demo_home/)를 떼고 상대 경로만 남긴다."""
+        if isinstance(o, str):
+            for root in self._home_roots():
+                o = o.replace(root + "/", "").replace(root + "\\", "")
+            return o
+        if isinstance(o, list):
+            return [self._strip_home(x) for x in o]
+        if isinstance(o, dict):
+            return {k: self._strip_home(v) for k, v in o.items()}
+        return o
+
+    def _home_roots(self):
+        if not hasattr(self, "_roots"):
+            p = getattr(self.home, "path", None)
+            roots = set()
+            if p is not None:
+                roots.add(str(p))
+                try:
+                    roots.add(str(p.resolve()))
+                except OSError:
+                    pass
+            self._roots = sorted(roots, key=len, reverse=True)
+        return self._roots
+
+
+def _compact_where(res):
+    """빌더용 where_to_fix 구조 데이터: 본문과 겹치는 문장·근거 키·외부 파일 경로를 뺀다(빌더는 본문+구조 데이터 합계 6,000자에서 자름)."""
+    return {
+        "query": res.get("query"),
+        "hits": [{"experiment": h["experiment"], "version": h["version"], "role": h["role"], "rows": h["rows"],
+                  "slides": h["slides"], "sections": h["sections"], "report": locate._short_path(h["files"]["report"]),
+                  "elements": [{"id": e["id"], "label": e["label"], "section": e["section"], "slide": e["slide"],
+                                "confidence": e.get("confidence", "직접")} for e in h["elements"]]}
+                 for h in res.get("hits", [])],
+        "external": [{"kind": d.get("kind"), "where": d.get("where"), "exp": d.get("exp"), "confidence": d.get("confidence")}
+                     for d in res.get("external", [])],
+    }
 
 
 class _Protocol(Exception):

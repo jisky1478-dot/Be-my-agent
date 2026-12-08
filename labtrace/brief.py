@@ -242,51 +242,90 @@ def period_content_brief(home, start: date, end: date, query: str | None = None,
 
     L = [f"## 구간 내용 종합 정리: {s_iso} ~ {e_iso}{sub_hdr}", ""]
 
-    # 1) 구간 내 색인 문서(엑셀·PPT·PDF) 내용 요약
+    # 1) 구간 내 색인 문서(엑셀·PPT·PDF): 문서 유형별 요지 + 날짜별 흐름 + 여러 문서에 걸친 주제
+    from . import digest as dg
     f_rows = home.q(
         "SELECT f.*, s.experiment_id FROM ext_files f JOIN sources s ON s.id=f.source_id "
-        "WHERE f.status='색인됨' AND f.date_hint>=? AND f.date_hint<=? ORDER BY f.date_hint DESC, f.id DESC",
+        "WHERE f.status='색인됨' AND f.date_hint>=? AND f.date_hint<=? ORDER BY f.date_hint, f.id",
         (s_iso, e_iso),
     )
-    doc_lines: list[str] = []
+    by_day: dict[str, list[str]] = {}
+    doc_tokens: dict[int, list[str]] = {}
+    doc_names: dict[int, str] = {}
+    kind_n: dict[str, int] = {}
+    mtime_based: list[str] = []
     doc_count = 0
     for f in f_rows:
         f_exp = f["experiment_id"]
         if not ok_exp(f_exp):
             continue
-        chunks = home.q("SELECT ord, loc, text FROM ext_chunks WHERE file_id=? ORDER BY ord", (f["id"],))
+        chunks = [dict(c) for c in home.q("SELECT ord, loc, text FROM ext_chunks WHERE file_id=? ORDER BY ord", (f["id"],))]
         matched_chunks = [c for c in chunks if _match_terms(f"{f['relpath']} {c['loc']} {c['text']}", terms, f["kind"] == "PDF")]
         if not matched_chunks:
             continue
         doc_count += 1
         fname = _Path(f["relpath"]).name
+        kind_n[f["kind"]] = kind_n.get(f["kind"], 0) + 1
+        basis = folder_index.date_basis(f["relpath"])
+        if basis == "수정일":
+            mtime_based.append(fname)
         badge = {"엑셀": "XLSX", "PPT": "PPTX", "PDF": "PDF"}.get(f["kind"], f["kind"])
         exp_tag = f" · {titles.get(f_exp, f_exp)}" if f_exp else ""
-        doc_lines.append(f"### [{f['kind']}] {fname} ({f['date_hint']}{exp_tag})")
-        # 핵심 조각 최대 4개 요약
-        shown_chunks = matched_chunks[:4]
-        for c in shown_chunks:
-            raw_txt = _re.sub(r"\s+", " ", c["text"]).strip()
-            short = raw_txt[:150] + ("…" if len(raw_txt) > 150 else "")
-            doc_lines.append(f"- **{c['loc']}**: {short}")
-        if len(matched_chunks) > len(shown_chunks):
-            doc_lines.append(f"- _(외 {len(matched_chunks) - len(shown_chunks)}개 위치 생략)_")
-        doc_lines.append("")
-        first_loc = shown_chunks[0]["loc"] if shown_chunks else ""
+        pool = matched_chunks if terms else chunks
+        meta, body = [], []
+        if f["kind"] == "PPT":
+            n_sl, tl = dg.pptx_outline(chunks)
+            meta.append(f"슬라이드 {n_sl}장")
+            if tl:
+                body.append("흐름: " + " → ".join(tl[:6]) + (" → …" if len(tl) > 6 else ""))
+            keys = dg.key_sentences(pool, terms, 2)
+            tok_src = " ".join(tl) + " " + " ".join(c["text"] for c in chunks)
+        elif f["kind"] == "엑셀":
+            ed = dg.excel_digest(chunks)
+            body += dg.excel_lines(ed)
+            keys = dg.key_sentences([c for c in pool if "(열 이름)" not in c["loc"]], terms, 1) if terms else []
+            tok_src = " ".join(" ".join(sh["cols"]) + " " + sh["sheet"] for sh in ed["sheets"])
+        else:
+            meta.append(f"{dg.pdf_pages(chunks)}쪽")
+            keys = dg.key_sentences(pool, terms, 3)
+            tok_src = " ".join(c["text"] for c in chunks)
+        if terms:
+            meta.append(f"검색어 일치 {len(matched_chunks)}곳")
+        meta.append(f"날짜 기준: {basis}")
+        for loc, sent in keys:
+            body.append(f"({loc}) “{sent if len(sent) <= 160 else sent[:160] + '…'}”")
+        if not body:
+            first = _re.sub(r"\s+", " ", pool[0]["text"]).strip()
+            body.append(f"({pool[0]['loc']}) “{first[:140]}{'…' if len(first) > 140 else ''}” — 신호어가 든 문장이 없어 첫 부분을 보여 줌")
+        lines = [f"- **[{f['kind']}] {fname}**{exp_tag} · " + " · ".join(meta)] + [f"  - {b}" for b in body]
+        by_day.setdefault(f["date_hint"], []).extend(lines)
+        doc_tokens[f["id"]] = dg.tokens(_Path(fname).stem.replace("_", " ") + " " + tok_src)
+        doc_names[f["id"]] = fname
+        first_loc = keys[0][0] if keys else pool[0]["loc"]
         pv = _up.urlencode({k: v for k, v in {"t": "file", "id": f["id"], "loc": first_loc, "q": query or ""}.items() if v != ""})
         citations.append({
             "badge": badge,
             "group": {"XLSX": "엑셀", "PPTX": "PPT", "PDF": "PDF"}.get(badge, "기타"),
             "title": fname,
             "date": f["date_hint"] or "",
-            "loc": f"{first_loc} (총 {len(matched_chunks)}곳)" if len(matched_chunks) > 1 else first_loc,
+            "loc": f"{first_loc} (총 {len(matched_chunks)}곳)" if terms and len(matched_chunks) > 1 else first_loc,
             "exp": titles.get(f_exp, f_exp or ""),
-            "text": _re.sub(r"\s+", " ", shown_chunks[0]["text"]).strip()[:160] if shown_chunks else "",
-            "role": "색인 문서",
+            "text": keys[0][1][:160] if keys else _re.sub(r"\s+", " ", pool[0]["text"]).strip()[:160],
+            "role": f"날짜 기준: {basis}",
             "label": "",
             "confidence": "",
             "pv": pv,
         })
+    WD = "월화수목금토일"
+    doc_lines: list[str] = []
+    for d_iso in sorted(by_day):
+        doc_lines.append(f"### {d_iso} ({WD[date.fromisoformat(d_iso).weekday()]})")
+        doc_lines += by_day[d_iso] + [""]
+    topic_list = dg.topics(doc_tokens)
+    thread_list = dg.shared_threads(doc_tokens, doc_names)
+    unread = [r for r in home.q(
+        "SELECT f.relpath, f.status, f.message, s.experiment_id FROM ext_files f JOIN sources s ON s.id=f.source_id "
+        "WHERE f.status NOT IN ('색인됨','삭제됨') AND f.date_hint>=? AND f.date_hint<=?", (s_iso, e_iso)) if ok_exp(r["experiment_id"])]
 
     # 2) 구간 내 실험 데이터·버전·핵심 수치 요약
     exp_lines: list[str] = []
@@ -388,18 +427,41 @@ def period_content_brief(home, start: date, end: date, query: str | None = None,
             task_lines.extend(rows)
             task_lines.append("")
 
-    L.append(f"**요약 지표**: 문서 {doc_count}건 · 관련 실험 {exp_count}건 · 작업/일정 {task_count}건")
+    day_n = {d: sum(1 for x in v if x.startswith("- ")) for d, v in by_day.items()}
+    busiest = max(day_n.items(), key=lambda kv: (kv[1], kv[0]), default=None)
+    kinds_txt = " · ".join(f"{k} {v}" for k, v in sorted(kind_n.items()))
+    L.append("**한눈에 보기**")
+    L.append(f"- 문서 {doc_count}건" + (f"({kinds_txt})" if kinds_txt else "") + f" · 문서가 있는 날 {len(by_day)}일"
+             + (f" · 가장 많은 날 {busiest[0]}({busiest[1]}건)" if busiest and busiest[1] > 1 else "")
+             + f" · 관련 프로젝트 {exp_count}건 · 일정 {task_count}건")
+    if topic_list:
+        L.append("- 자주 나온 주제어 [자동 집계]: " + ", ".join(
+            f"{w}({dfc}개 문서)" if dfc > 1 else f"{w}({tfc}회)" for w, dfc, tfc in topic_list))
     L.append("")
+    sections = []
     if doc_lines:
-        L += ["## 1. 구간 내 문서 · 기록 핵심 내용", ""] + doc_lines
+        sections.append(("날짜별 흐름과 문서 요지", doc_lines))
+    if thread_list:
+        sections.append(("여러 문서에 함께 나온 주제", [f"- **{w}**: " + ", ".join(ns) for w, ns in thread_list] + [""]))
     if exp_lines:
-        L += ["## 2. 실험 수치 · 버전 · 정정 내역", ""] + exp_lines
+        sections.append(("프로젝트(실험) 수치 · 버전 · 정정", exp_lines))
     if task_lines:
-        L += ["## 3. 수행 작업 · 특이사항 · 일정", ""] + task_lines
+        sections.append(("일정 · 특이사항", task_lines))
+    for k, (name, body) in enumerate(sections, 1):
+        L += [f"## {k}. {name}", ""] + body
+    checks = []
+    if mtime_based:
+        checks.append(f"- 이름에 날짜가 없어 **파일 수정일**로 분류한 문서 {len(mtime_based)}건: " + ", ".join(mtime_based[:5])
+                      + (" …" if len(mtime_based) > 5 else "") + " — 실제 작성일과 다를 수 있습니다.")
+    if unread:
+        checks.append(f"- 이 기간에 있지만 **내용을 읽지 못한** 파일 {len(unread)}건: " + ", ".join(
+            f"{_Path(r['relpath']).name}({r['status']})" for r in unread[:5]) + " — 위 정리에 빠져 있습니다.")
+    if checks:
+        L += ["## 확인할 점", ""] + checks + [""]
     if not (doc_lines or exp_lines or task_lines):
         L.append("지정한 기간·조건에 해당하는 문서나 실험 기록이 없습니다. 기간을 넓히거나 우측 상단 **[＋ 자료 추가]**로 자료를 등록해 보세요.")
         L.append("")
-    L.append("_labtrace 에이전트 구간 종합 정리 · 모든 수치와 인용은 등록된 원본에서 결정적으로 추출됨_")
+    L.append("_문장은 원문에서 그대로 발췌했고(신호어·숫자·검색어 점수로 선택), 수치는 코드가 계산했습니다. AI가 새로 쓴 요약이 아닙니다._")
 
     return {
         "kind": "period_content",
@@ -435,6 +497,8 @@ def md_to_html(md: str, title: str) -> str:
             out.append(f"<h3>{s[4:]}</h3>")
         elif line.startswith("## "):
             out.append(f"<h2>{s[3:]}</h2>")
+        elif line.startswith("  - "):
+            out.append(f"<li class='sub' style='margin-left:1.4em;list-style:circle'>{s[4:]}</li>")
         elif line.startswith("- "):
             out.append(f"<li>{s[2:]}</li>")
         elif line.startswith("_") and line.endswith("_"):

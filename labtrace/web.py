@@ -8,12 +8,12 @@ import mimetypes
 import urllib.parse
 from pathlib import Path
 from html import escape
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 
 from . import brief as brief_mod, design as design_mod, experiments, folder_index, impact, locate, schedule, search, versions
 from .rawstore import verify_raw
 
-__version__ = "0.9.0"
+from . import __version__  # noqa: E402  (화면에 표시하는 버전을 패키지 버전과 하나로 맞춤)
 CODE_ROOT = str(Path(__file__).resolve().parent)
 
 CSS = """body{font-family:'Malgun Gothic',sans-serif;max-width:1100px;margin:1.5em auto;padding:0 1em;color:#222}
@@ -262,6 +262,25 @@ class H(BaseHTTPRequestHandler):
             return
         if path == "/api/recent":
             return self._json({"items": app.recent_items(self.home)})
+        if path == "/api/calendar":
+            return self._json(app.calendar_month(self.home, q))
+        if path == "/api/day":
+            return self._json(app.day_files(self.home, q))
+        if path in ("/api/slide", "/api/slidepdf"):   # PPTX 원본 모양 렌더링 캐시(내용 해시로만 접근)
+            from . import render
+            sha = q.get("sha", "")
+            if path == "/api/slide":
+                try:
+                    img = render.slide_image(self.home, sha, int(q.get("n", "1")))
+                except ValueError:
+                    img = None
+                if not img:
+                    return self._json({"error": "없음"}, 404)
+                return self._send_file(img, "image/jpeg", cache=True)
+            pdf = render.cached_pdf(self.home, sha)
+            if not pdf:
+                return self._json({"error": "없음"}, 404)
+            return self._send_file(pdf, "application/pdf", cache=True)
         return self._json({"error": "없음"}, 404)
 
     def _api_post(self, path):
@@ -300,6 +319,17 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         return self._json({"error": "없음"}, 404)
+
+    def _send_file(self, p: Path, ctype: str, cache: bool = False):
+        data = Path(p).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        # 내용 해시가 주소에 들어 있으므로 바뀌지 않는다 → 브라우저 캐시 허용(같은 슬라이드를 다시 받지 않음)
+        self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
     def _send(self, body, ctype="text/html; charset=utf-8", code=200):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
@@ -475,7 +505,7 @@ def serve(home, port=8765, open_browser=False):
     url = f"http://127.0.0.1:{port}/"
     H.home = home
     try:
-        srv = HTTPServer(("127.0.0.1", port), H)
+        srv = ThreadingHTTPServer(("127.0.0.1", port), H)   # 큰 파일 업로드 중에도 미리 보기·검색이 막히지 않게
     except OSError as e:  # 포트 사용 중: 이미 켜져 있을 가능성이 큼
         print(f"포트 {port}을(를) 열 수 없습니다({e}). labtrace가 이미 켜져 있다면 브라우저에서 {url} 을 여세요. "
               f"다른 프로그램이 쓰고 있다면 --port 8766 처럼 바꾸세요.")

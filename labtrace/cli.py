@@ -61,7 +61,7 @@ def cmd_demo(home: Home, args):
     lab_folder = home.path.parent / (home.path.name + "_연구실폴더")  # 원본 fixture 대신 복사본을 색인
     if not lab_folder.exists():
         shutil.copytree(fx / "folder_sample", lab_folder)
-    summ = lab_folder / "2026-11_쿠키" / "쿠키경도_정리본_20261130.xlsx"  # 숫자 대조 데모: m4 옮겨 적기 오류(합성)
+    summ = lab_folder / "2026-11_쿠키" / "쿠키경도_정리본_20261203.xlsx"  # 숫자 대조 데모: m4 옮겨 적기 오류(합성)
     if not summ.exists():
         shutil.copy2(fx / "audit_demo" / summ.name, summ)
     folder_index.add_source(home, lab_folder / "2026-11_쿠키", "cookie")
@@ -278,6 +278,8 @@ def main(argv=None):
         elif a.cmd == "preload-demo":
             from .demo_data import ensure_demo
             r = ensure_demo(home, pin_demo_clock=not a.live_clock)
+            from .render import prerender_library   # PPT '원본 모양' 미리 변환(엔진이 없으면 건너뜀) → 첫 미리 보기 대기 없음
+            r["slide_render"] = prerender_library(home, wait=True)
             _p(r)
         elif a.cmd == "mcp-serve":
             if a.preload_demo or os.environ.get("LABTRACE_PRELOAD_DEMO") == "1":

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import threading
 from pathlib import Path, PurePosixPath
 
 from . import folder_index
@@ -19,6 +20,9 @@ from . import folder_index
 MAX_BYTES = 300 * 1024 * 1024
 UNSORTED = "미분류"
 _BAD = re.compile(r'[<>:"|?*\x00-\x1f]')
+# 여러 파일을 동시에 받아도(네트워크 전송은 병렬) 저장·색인은 한 번에 하나씩: 같은 이름 충돌·자료함 등록 경쟁을 막는다.
+# 색인은 CPU 작업이라 병렬로 돌려도 빨라지지 않는다(GIL) — 병렬의 이득은 '전송 대기'를 겹치는 데서 나온다.
+_STORE_LOCK = threading.Lock()
 
 
 def lib_dir(home) -> Path:
@@ -57,11 +61,25 @@ def store_upload(home, relpath: str, data: bytes, mtime: float | None = None, ex
     if len(data) > MAX_BYTES:
         return {"status": "미지원", "file": str(rel), "message": f"파일이 너무 큽니다(최대 {MAX_BYTES // 2**20} MB)"}
     folder = _exp_folder(exp)
+    digest = hashlib.sha256(data).hexdigest()
+    with _STORE_LOCK:
+        r = _store_locked(home, rel, data, digest, folder, mtime)
+    if r.get("kind") == "PPT" and r.get("file_id"):
+        try:   # 원본 모양 미리 보기를 위해 백그라운드에서 미리 변환(업로드 응답은 기다리지 않음)
+            from . import render
+            render.start(home, Path(r.pop("full")), digest)
+        except Exception:
+            pass
+    r.pop("full", None)
+    r.pop("kind", None)
+    return r
+
+
+def _store_locked(home, rel: Path, data: bytes, digest: str, folder: str, mtime: float | None) -> dict:
     root = lib_dir(home) / folder
     root.mkdir(parents=True, exist_ok=True)
     dest = root / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256(data).hexdigest()
     status = "추가됨"
     if dest.exists():
         if hashlib.sha256(dest.read_bytes()).hexdigest() == digest:
@@ -93,7 +111,8 @@ def store_upload(home, relpath: str, data: bytes, mtime: float | None = None, ex
     if f and f["status"] != "색인됨":
         return {"status": "읽기 실패", "file": relp, "message": f["message"] or "", "file_id": f["id"]}
     return {"status": status, "file": relp, "message": "", "chunks": f["n_chunks"] if f else 0,
-            "file_id": f["id"] if f else None, "folder": folder}
+            "file_id": f["id"] if f else None, "folder": folder, "kind": folder_index.SUPPORTED.get(dest.suffix.lower()),
+            "full": str(dest)}
 
 
 def recent(home, limit: int = 30) -> list[dict]:

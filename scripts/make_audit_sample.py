@@ -18,7 +18,7 @@ for r in [("m1", "A", "A1", 10), ("m2", "A", "A2", 12), ("m3", "A", "A3", 14),
           ("m4", "B", "B1", 16, "원자료에서 옮겨 적음(합성 오류 예시)"), ("m5", "B", "B2", 17), ("m6", "B", "B3", 19)]:
     ws.append(list(r))
 wb.properties.creator = "synthetic"
-wb.properties.created = wb.properties.modified = datetime(2026, 11, 30, 9, 0)
-p = out / "쿠키경도_정리본_20261130.xlsx"
+wb.properties.created = wb.properties.modified = datetime(2026, 12, 3, 9, 0)
+p = out / "쿠키경도_정리본_20261203.xlsx"
 wb.save(p)
 print(p)

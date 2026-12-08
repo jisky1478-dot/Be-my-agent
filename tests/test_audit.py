@@ -33,7 +33,7 @@ def test_planted_transcription_error_is_flagged(demo):
     bad = _by(res, "불일치")
     assert len(bad) == 1
     b = bad[0]
-    assert b["file"].endswith("쿠키경도_정리본_20261130.xlsx") and "5행" in b["loc"]
+    assert b["file"].endswith("쿠키경도_정리본_20261203.xlsx") and "5행" in b["loc"]
     assert b["ext"] == "16" and b["approved"] == 15 and b["what"] == "m4 경도"
 
 

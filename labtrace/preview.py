@@ -187,10 +187,63 @@ def _chart_svg(ch) -> str:
             f"<text x='{pad}' y='{H - 4}' font-size='10'>{legend}</text></svg>")
 
 
-def _slide_html(slide, sw, shh, terms, no, target):
+IMG_BUDGET = 12 * 1024 * 1024      # 단순 재현에 그림을 직접 넣는 총량 상한(큰 발표 파일에서 화면이 멈추지 않게)
+IMG_MAX_ONE = 3 * 1024 * 1024
+# PowerPoint 기본 표 스타일(보통 스타일 2 - 강조 1)을 흉내 낸 색. 실제 테마 색은 '원본 모양' 탭에서 정확히 보인다.
+TBL_HEAD, TBL_BAND1, TBL_BAND2 = "#4472C4", "#CFD5EA", "#E9EBF5"
+
+
+def _cell_html(cell, tag, terms, sw_pt, extra_style=""):
+    from pptx.enum.text import PP_ALIGN
+    st = [extra_style] if extra_style else []
+    bg = _fill(cell)
+    if bg:
+        st.append(f"background:{bg}")
+    paras = []
+    for p in cell.text_frame.paragraphs:
+        runs = []
+        for r in p.runs:
+            f, rs = r.font, []
+            if f.size:
+                rs.append(f"font-size:{f.size.pt / sw_pt * 100:.3f}cqw")
+            if f.bold:
+                rs.append("font-weight:700")
+            c = _rgb(f.color) if f.color is not None else None
+            if c:
+                rs.append(f"color:{c}")
+            runs.append(f"<span style='{';'.join(rs)}'>{_mark(r.text, terms)}</span>")
+        align = {PP_ALIGN.CENTER: "center", PP_ALIGN.RIGHT: "right"}.get(p.alignment)
+        paras.append(f"<div{f' style=text-align:{align}' if align else ''}>{''.join(runs) or '&nbsp;'}</div>")
+    span = ""
+    if cell.is_merge_origin:
+        span = (f" colspan={cell.span_width}" if cell.span_width > 1 else "") + (f" rowspan={cell.span_height}" if cell.span_height > 1 else "")
+    return f"<{tag}{span} style='{';'.join(st)}'>{''.join(paras)}</{tag}>"
+
+
+def _table_html(sh, terms, sw_pt, pos):
+    tbl = sh.table
+    widths = [c.width or 0 for c in tbl.columns]
+    tot = sum(widths) or 1
+    cols = "".join(f"<col style='width:{w / tot * 100:.2f}%'>" for w in widths)
+    first = getattr(tbl, "first_row", True)
+    band = getattr(tbl, "horz_banding", True)
+    trs = []
+    for ri, row in enumerate(tbl.rows):
+        head = first and ri == 0
+        base = (f"background:{TBL_HEAD};color:#fff;font-weight:700" if head else
+                f"background:{TBL_BAND1 if (ri - (1 if first else 0)) % 2 == 0 else TBL_BAND2}" if band else "")
+        cells = [_cell_html(c, "th" if head else "td", terms, sw_pt, base) for c in row.cells if not c.is_spanned]
+        h = row.height or 0
+        trs.append(f"<tr style='height:{h / (sh.height or 1) * 100:.2f}%'>{''.join(cells)}</tr>")
+    return (f"<div class='sh tbl' style='{pos};font-size:{12 / sw_pt * 100:.3f}cqw'>"
+            f"<table><colgroup>{cols}</colgroup>{''.join(trs)}</table></div>")
+
+
+def _slide_html(slide, sw, shh, terms, no, target, budget=None, embed_images=True):
     from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
     sw_pt = sw / EMU_PER_PT
     items = []
+    budget = budget if budget is not None else [IMG_BUDGET]
 
     def place(X, Y, W, H):
         return (f"left:{X / sw * 100:.3f}%;top:{Y / shh * 100:.3f}%;width:{W / sw * 100:.3f}%;height:{H / shh * 100:.3f}%")
@@ -208,23 +261,23 @@ def _slide_html(slide, sw, shh, terms, no, target):
             if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
                 try:
                     img = sh.image
-                    if img.content_type in ("image/png", "image/jpeg", "image/gif", "image/bmp", "image/svg+xml"):
+                    size = len(img.blob)
+                    ok_type = img.content_type in ("image/png", "image/jpeg", "image/gif", "image/bmp", "image/svg+xml")
+                    if embed_images and ok_type and size <= IMG_MAX_ONE and size <= budget[0]:
+                        budget[0] -= size
                         b64 = base64.b64encode(img.blob).decode()
-                        items.append(f"<img class='sh' style='{pos}' src='data:{img.content_type};base64,{b64}' alt=''>")
+                        items.append(f"<img class='sh pic' style='{pos}' src='data:{img.content_type};base64,{b64}' alt=''>")
                     else:
-                        items.append(f"<div class='sh pv-img-x' style='{pos}'>그림({escape(img.content_type)}) — 미리 보기 불가</div>")
+                        why = "글자 보기에서는 생략" if not embed_images else ("미리 보기 불가" if not ok_type else "용량이 커서 생략")
+                        items.append(f"<div class='sh pic pv-img-x' style='{pos}'>그림 — {why}</div>")
                 except Exception:
-                    items.append(f"<div class='sh pv-img-x' style='{pos}'>그림</div>")
+                    items.append(f"<div class='sh pic pv-img-x' style='{pos}'>그림</div>")
                 continue
             if getattr(sh, "has_chart", False) and sh.has_chart:
                 items.append(f"<div class='sh' style='{pos}'>{_chart_svg(sh.chart)}</div>")
                 continue
             if getattr(sh, "has_table", False) and sh.has_table:
-                trs = []
-                for ri, row in enumerate(sh.table.rows):
-                    tag = "th" if ri == 0 else "td"
-                    trs.append("<tr>" + "".join(f"<{tag}>{_mark(c.text, terms)}</{tag}>" for c in row.cells) + "</tr>")
-                items.append(f"<div class='sh tbl' style='{pos};font-size:{12 / sw_pt * 100:.3f}cqw'><table>{''.join(trs)}</table></div>")
+                items.append(_table_html(sh, terms, sw_pt, pos))
                 continue
             bg = _fill(sh)
             style = pos + (f";background:{bg}" if bg else "")
@@ -251,34 +304,119 @@ def _slide_html(slide, sw, shh, terms, no, target):
             bg = _rgb(slide.background.fill.fore_color)
     except Exception:
         pass
-    notes = ""
-    if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
-        nt = slide.notes_slide.notes_text_frame.text.strip()
-        if nt:
-            notes = f"<div class='notes'><b>발표자 노트</b> {_mark(nt, terms)}</div>"
     ratio = f"{sw}/{shh}"
     return (f"<figure class='slide-wrap{' target' if no == target else ''}' {'id=pv-target' if no == target else ''}>"
-            f"<figcaption>슬라이드 {no}</figcaption>"
-            f"<div class='slide' style='aspect-ratio:{ratio}{';background:' + bg if bg else ''}'>{''.join(items)}</div>{notes}</figure>")
+            f"<figcaption>슬라이드 {no}{_hidden_tag(slide)}</figcaption>"
+            f"<div class='slide' style='aspect-ratio:{ratio}{';background:' + bg if bg else ''}'>{''.join(items)}</div>"
+            f"{_notes_html(slide, terms)}</figure>")
 
 
-def render_pptx(path: Path, loc: str = "", terms=(), slide_no: int | None = None) -> str:
-    from pptx import Presentation
-    prs = Presentation(str(path))
-    m = re.match(r"슬라이드 (\d+)", loc or "")
-    target = slide_no or (int(m.group(1)) if m else 1)
-    sw, shh = prs.slide_width or 12192000, prs.slide_height or 6858000
+def _is_hidden(slide) -> bool:
+    return slide._element.get("show") in ("0", "false")
+
+
+def _hidden_tag(slide) -> str:
+    return " · 숨긴 슬라이드" if _is_hidden(slide) else ""
+
+
+def _notes_html(slide, terms) -> str:
+    try:
+        if slide.has_notes_slide and slide.notes_slide.notes_text_frame is not None:
+            nt = slide.notes_slide.notes_text_frame.text.strip()
+            if nt:
+                return f"<div class='notes'><b>발표자 노트</b> {_mark(nt, terms)}</div>"
+    except Exception:
+        pass
+    return ""
+
+
+def _slide_text(slide) -> str:
     out = []
+    for sh in slide.shapes:
+        if getattr(sh, "has_text_frame", False) and sh.has_text_frame:
+            out.append(sh.text_frame.text)
+        if getattr(sh, "has_table", False) and sh.has_table:
+            out += [c.text for r in sh.table.rows for c in r.cells]
+    return " ".join(out).lower()
+
+
+def _simple_deck(prs, sw, shh, terms, target, embed_images=True) -> str:
+    out, budget = [], [IMG_BUDGET]
     for i, s in enumerate(prs.slides, 1):
         if i > MAX_SLIDES:
             out.append(_notice(f"슬라이드 {MAX_SLIDES}장 이후는 생략 — [원본 열기]로 확인하세요."))
             break
         try:
-            out.append(_slide_html(s, sw, shh, terms, i, target))
+            out.append(_slide_html(s, sw, shh, terms, i, target, budget, embed_images))
         except Exception as e:
             out.append(_notice(f"슬라이드 {i}: 미리 보기 실패({type(e).__name__})"))
-    caveat = _notice("미리 보기는 글자·표·그림 위치를 단순 재현한 것입니다. 글꼴·효과·차트 모양은 원본과 다를 수 있습니다.")
-    return f"<div class='deck'>{caveat}{''.join(out)}</div>"
+    return "".join(out)
+
+
+def render_pptx(path: Path, loc: str = "", terms=(), slide_no: int | None = None, home=None, sha: str | None = None,
+                wait: float = 20.0) -> str:
+    """home이 주어지고 변환 엔진(PowerPoint/LibreOffice)이 있으면 '원본 모양'(실제 렌더링 이미지)을 기본으로 보여 주고,
+    '글자·검색어 강조' 탭에 단순 재현을 둔다. 엔진이 없으면 단순 재현만 보여 주고 그 사실을 알린다."""
+    from pptx import Presentation
+    from . import render
+    prs = Presentation(str(path))
+    m = re.match(r"슬라이드 (\d+)", loc or "")
+    target = slide_no or (int(m.group(1)) if m else 1)
+    sw, shh = prs.slide_width or 12192000, prs.slide_height or 6858000
+    simple_caveat = _notice("단순 재현: 글자·표·그림 위치만 옮긴 화면입니다. 표 색·글꼴·차트 모양은 원본과 다를 수 있습니다.")
+    if home is None:
+        return f"<div class='deck'>{simple_caveat}{_simple_deck(prs, sw, shh, terms, target)}</div>"
+    sha, pdf, st = render.ensure_pdf(home, Path(path), sha, wait=wait)
+    if not pdf:
+        why = {"unavailable": "이 PC에 변환 엔진(LibreOffice 또는 PowerPoint)이 없어 원본 모양으로 그릴 수 없습니다. "
+                              "지금 화면은 단순 재현(글자·표·그림 위치만 옮긴 것)입니다. LibreOffice(무료)를 설치하면 원본과 같은 모양으로 보입니다.",
+               "pending": "원본 모양으로 변환하는 중입니다 — 끝나면 자동으로 다시 열립니다. 그동안 단순 재현을 보여 드립니다.",
+               "failed": f"원본 모양 변환에 실패했습니다({render.failure(sha)}). 단순 재현을 보여 드립니다."}[st]
+        cls = " pv-pending" if st == "pending" else ""
+        return (f"<div class='deck{cls}' data-pending='{1 if st == 'pending' else 0}'>{_notice(why)}"
+                f"{_simple_deck(prs, sw, shh, terms, target)}</div>")
+    n_pages = render.page_count(pdf)
+    slides = list(prs.slides)
+    visible = [i for i, s in enumerate(slides, 1) if not _is_hidden(s)]
+    page_of = {sno: k for k, sno in enumerate(visible, 1)}
+    eng = render.engine_used(home, sha)
+    tip = ("PowerPoint로 변환한 화면입니다." if eng == "PowerPoint" else
+           "LibreOffice로 그린 화면입니다. 원본 글꼴이 이 PC에 없으면 비슷한 글꼴로 그려 줄바꿈이 조금 다를 수 있습니다.")
+    notes = [tip]
+    if n_pages != len(visible):
+        notes.append(f"⚠ 슬라이드 {len(visible)}장과 변환 쪽 {n_pages}쪽이 달라 번호가 어긋날 수 있습니다.")
+    if terms:
+        hits = [i for i, s in enumerate(slides, 1) if all(t.lower() in _slide_text(s) for t in terms)]
+        if hits:
+            notes.append("검색어가 있는 슬라이드: " + ", ".join(map(str, hits[:20])) + " — 글자 위치는 [글자·검색어 강조] 탭에서 표시됩니다.")
+    use_img = bool(render.find_pdftoppm())
+    figs = []
+    if use_img:
+        for i, s in enumerate(slides, 1):
+            if i > MAX_SLIDES:
+                figs.append(_notice(f"슬라이드 {MAX_SLIDES}장 이후는 생략 — [원본 열기]로 확인하세요."))
+                break
+            tgt = i == target
+            head = (f"<figure class='slide-wrap{' target' if tgt else ''}' {'id=pv-target' if tgt else ''}>"
+                    f"<figcaption>슬라이드 {i}{_hidden_tag(s)}</figcaption>")
+            pg = page_of.get(i)
+            if pg and pg <= n_pages:
+                body = (f"<div class='slide rendered' style='aspect-ratio:{sw}/{shh}'>"
+                        f"<img loading='{'eager' if abs(i - target) <= 1 else 'lazy'}' src='/api/slide?sha={sha}&n={pg}' "
+                        f"alt='슬라이드 {i}'></div>")
+            else:
+                body = _notice("숨긴 슬라이드는 원본 렌더링에 포함되지 않습니다 — [글자·검색어 강조] 탭에서 내용을 볼 수 있습니다.")
+            figs.append(head + body + _notes_html(s, terms) + "</figure>")
+        original = "".join(figs)
+    else:
+        pg = page_of.get(target, 1)
+        original = (f"<iframe class='pv-frame pdf' src='/api/slidepdf?sha={sha}#page={pg}&navpanes=0&view=FitH' "
+                    f"title='슬라이드 {target}'></iframe>")
+    simple = _simple_deck(prs, sw, shh, terms, target, embed_images=False)
+    return (f"<div class='deck-switch'><div class='deck-tabs'>"
+            f"<button class='deck-tab on' data-i='0'>원본 모양</button><button class='deck-tab' data-i='1'>글자·검색어 강조</button></div>"
+            f"<div class='deck-pane' data-i='0'><div class='deck'>{_notice(' '.join(notes))}{original}</div></div>"
+            f"<div class='deck-pane' data-i='1' hidden><div class='deck'>{simple_caveat}{simple}</div></div></div>")
 
 
 # ------------------------------------------------------------------ PDF
@@ -390,10 +528,10 @@ def render(home, q: dict) -> dict:
             elif rec["kind"] == "PDF":
                 body = render_pdf(p, rec["id"], q.get("loc", ""), terms)
             else:
-                body = render_pptx(p, q.get("loc", ""), terms)
+                body = render_pptx(p, q.get("loc", ""), terms, home=home, sha=rec.get("sha256"))
         except Exception as e:
             body = _notice(f"미리 보기를 만들 수 없습니다({type(e).__name__}: {e}). [원본 열기]로 확인하세요.")
-        return {**meta, "html": (_notice(warn) if warn else "") + body}
+        return {**meta, "html": (_notice(warn) if warn else "") + body, "pending": "pv-pending" in body}
     if t == "report":
         vid = q["v"]
         v = versions.get_version(home, vid)
@@ -407,13 +545,13 @@ def render(home, q: dict) -> dict:
                                    f"data-el='{escape(q.get('el', ''))}'></iframe>"))
         if dp:
             tabs.append((f"슬라이드{' ' + q['slide'] if q.get('slide') else ''}",
-                         render_pptx(dp, "", terms, int(q["slide"]) if q.get("slide") else None)))
+                         render_pptx(dp, "", terms, int(q["slide"]) if q.get("slide") else None, home=home)))
         if not tabs:
             return {**meta, "html": _notice("이 버전의 보고서·슬라이드 파일이 아직 만들어지지 않았습니다(render로 생성).")}
         first = 1 if (q.get("slide") and len(tabs) > 1 and q.get("prefer") == "slide") else 0
         heads = "".join(f"<button class='pv-tab{' on' if i == first else ''}' data-i='{i}'>{escape(n)}</button>" for i, (n, _) in enumerate(tabs))
         panes = "".join(f"<div class='pv-pane' data-i='{i}' {'hidden' if i != first else ''}>{h}</div>" for i, (_, h) in enumerate(tabs))
-        return {**meta, "html": f"<div class='pv-tabs'>{heads}</div>{panes}"}
+        return {**meta, "html": f"<div class='pv-tabs'>{heads}</div>{panes}", "pending": "pv-pending" in panes}
     if t == "rows":
         v = versions.get_version(home, q["v"])
         return {"title": f"{_exp_title(home, v['experiment_id'])} — 측정표 {q['v']}", "sub": "원본 + 정정·제외 적용 결과",
