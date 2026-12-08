@@ -188,13 +188,59 @@ def parse(text: str, vb: Vocab, on: date | None = None) -> Intent:
         args = {"row": rows[0]} if rows else {"batch": batches[0]}
         return Intent("where_to_fix", args)
 
+    # 명시적 날짜 구간(YYYY-MM-DD ~ YYYY-MM-DD) 정리/일정
+    m_range = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:~|부터|-|에서)\s*(\d{4}-\d{2}-\d{2})", t)
+    want_summary = bool(re.search(r"정리|요약|브리핑|내용|자료|문서|노트|발표|종합|현황", t))
+    only_sched = bool(re.search(r"일정|스케줄|마감|기한|데드라인", t)) and not bool(re.search(r"내용|자료|문서|노트|발표|종합", t))
+    if m_range and (want_summary or only_sched):
+        a_out = {"from": m_range.group(1), "to": m_range.group(2), "today": on.isoformat()}
+        if not only_sched:
+            a_out["include_content"] = True
+            if len(exps) == 1:
+                a_out["experiment"] = exps[0]
+        return Intent("brief_schedule", a_out)
+
+    # 월 단위 / 최근 N일·N주 / 전체 구간 내용 정리 (예: "11월 내용 정리해줘", "최근 2주 자료 요약", "전체 자료 내용 정리")
+    since_m, until_m = _month_range(t, on)
+    m_recent = re.search(r"최근\s*(\d+)\s*(일|주|달|개월)", t)
+    want_content_period = bool(re.search(r"정리|요약|브리핑|종합", t)) and (
+        bool(since_m) or bool(m_recent) or bool(re.search(r"지난\s*달|저번\s*달|이번\s*달|전체\s*(자료|내용|문서|기간)", t))
+        or bool(re.search(r"(이번\s*주|지난\s*주|저번\s*주).*(내용|자료|문서|노트|발표)", t))
+    )
+    if want_content_period:
+        from datetime import timedelta as _td
+        if since_m:
+            st_s, en_s = since_m, until_m
+        elif m_recent:
+            n_val, unit_s = int(m_recent.group(1)), m_recent.group(2)
+            days = n_val * (7 if unit_s == "주" else 30 if unit_s in ("달", "개월") else 1)
+            st_s, en_s = (on - _td(days=days)).isoformat(), on.isoformat()
+        elif re.search(r"지난\s*달|저번\s*달", t):
+            first_this = date(on.year, on.month, 1)
+            last_prev = first_this - _td(days=1)
+            st_s, en_s = date(last_prev.year, last_prev.month, 1).isoformat(), last_prev.isoformat()
+        elif re.search(r"이번\s*달", t):
+            end_m = date(on.year + (on.month == 12), (on.month % 12) + 1, 1) - _td(days=1)
+            st_s, en_s = date(on.year, on.month, 1).isoformat(), end_m.isoformat()
+        elif re.search(r"지난\s*주|저번\s*주", t):
+            from .brief import week_range
+            w1, w2 = week_range(on, "last")
+            st_s, en_s = w1.isoformat(), w2.isoformat()
+        elif re.search(r"이번\s*주", t):
+            from .brief import week_range
+            w1, w2 = week_range(on, "this")
+            st_s, en_s = w1.isoformat(), w2.isoformat()
+        else:
+            st_s, en_s = "2000-01-01", "2099-12-31"
+        a_out = {"from": st_s, "to": en_s, "today": on.isoformat(), "include_content": True}
+        if len(exps) == 1:
+            a_out["experiment"] = exps[0]
+        return Intent("brief_schedule", a_out)
+
     # 일정 정리
     if re.search(r"일정|스케줄|마감|기한|데드라인", t):
         if exps and re.search(r"실험", t) and not re.search(r"주|월|~|부터", t):
             return Intent("brief_experiment", {"experiment": exps[0]}, note="실험 정리에 일정이 포함됩니다.")
-        m = re.search(r"(\d{4}-\d{2}-\d{2})\s*(?:~|부터|-|에서)\s*(\d{4}-\d{2}-\d{2})", t)
-        if m:
-            return Intent("brief_schedule", {"from": m.group(1), "to": m.group(2), "today": on.isoformat()})
         week = "next" if re.search(r"다음\s*주|차주", t) else "last" if re.search(r"지난\s*주|저번\s*주", t) else "this"
         return Intent("brief_schedule", {"week": week, "today": on.isoformat()})
 
@@ -238,8 +284,12 @@ class LocalOnlyError(ValueError):
     pass
 
 
-def check_local_url(url: str) -> str:
+def check_local_url(url: str, allow_remote: bool = False) -> str:
     u = urlparse(url)
+    if allow_remote:
+        if u.scheme not in ("http", "https") or not u.hostname:
+            raise LocalOnlyError(f"올바른 HTTP(S) 주소가 아닙니다: {url}")
+        return url.rstrip("/")
     if u.scheme not in ("http", "https") or (u.hostname or "").lower() not in LOCAL_HOSTS:
         raise LocalOnlyError(f"로컬 주소만 허용합니다(localhost/127.0.0.1/::1). 거부: {url}")
     return url.rstrip("/")
@@ -248,36 +298,41 @@ def check_local_url(url: str) -> str:
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # 시스템 프록시 무시: 로컬 직접 연결만
 
 
-def _post(url, payload, timeout):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"}, method="POST")
-    with _OPENER.open(req, timeout=timeout) as r:
+def _post(url, payload, timeout, api_key: str | None = None, allow_remote: bool = False):
+    hdrs = {"Content-Type": "application/json"}
+    if api_key:
+        hdrs["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=hdrs, method="POST")
+    opener = urllib.request.build_opener() if allow_remote else _OPENER
+    with opener.open(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
 class LocalLLM:
-    """kind='ollama' → POST {url}/api/chat ; kind='openai' → POST {url}/v1/chat/completions (LM Studio·llama.cpp 등)."""
+    """kind='ollama' → POST {url}/api/chat ; kind='openai' → POST {url}/v1/chat/completions (LM Studio·llama.cpp·외부 호환 API)."""
 
-    def __init__(self, url, model, kind="ollama", timeout=120):
-        self.url = check_local_url(url)
-        self.model, self.kind, self.timeout = model, kind, timeout
+    def __init__(self, url, model, kind="ollama", timeout=120, api_key: str | None = None, allow_remote: bool = False):
+        self.allow_remote = allow_remote
+        self.url = check_local_url(url, allow_remote=allow_remote)
+        self.model, self.kind, self.timeout, self.api_key = model, kind, timeout, api_key
 
     def route(self, question: str, vb: Vocab) -> Intent | None:
         tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                     "parameters": t["inputSchema"]}} for t in TOOLS]
         exps = "; ".join(f"{e['id']}={e['title']}" for e in vb.exps)
         sample = ", ".join(sorted(vb.rows)[:15])
-        system = ("너는 연구자 PC의 자료 도우미에서 '도구 선택'만 담당한다. 질문에 맞는 도구 하나를 골라 호출하라. "
+        system = ("너는 연구 자료 도우미에서 '도구 선택'만 담당한다. 질문에 맞는 도구 하나를 골라 호출하라. "
                   "답을 직접 쓰거나 수치를 만들지 마라. 실험: " + exps + f". 측정 ID 예: {sample}. "
                   f"오늘: {today().isoformat()}.")
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": question}]
         if self.kind == "ollama":
             data = _post(self.url + "/api/chat", {"model": self.model, "messages": msgs, "tools": tools, "stream": False},
-                         self.timeout)
+                         self.timeout, api_key=self.api_key, allow_remote=self.allow_remote)
             calls = (data.get("message") or {}).get("tool_calls") or []
         else:
             data = _post(self.url + "/v1/chat/completions", {"model": self.model, "messages": msgs, "tools": tools,
-                                                              "tool_choice": "auto"}, self.timeout)
+                                                              "tool_choice": "auto"}, self.timeout,
+                         api_key=self.api_key, allow_remote=self.allow_remote)
             calls = ((data.get("choices") or [{}])[0].get("message") or {}).get("tool_calls") or []
         if not calls:
             return None
@@ -288,24 +343,37 @@ class LocalLLM:
                 args = json.loads(args)
             except json.JSONDecodeError:
                 return None
-        return Intent(fn.get("name"), args if isinstance(args, dict) else {}, source=f"로컬 LLM({self.model})")
+        label = "원격 LLM" if self.allow_remote else "로컬 LLM"
+        return Intent(fn.get("name"), args if isinstance(args, dict) else {}, source=f"{label}({self.model})")
 
 
 # ---------------------------------------------------------------- 실행
 
 def load_settings(home) -> dict:
+    import os
     p = Path(home.path) / "settings.json"
     s = {"llm": {"enabled": False, "kind": "ollama", "url": "http://127.0.0.1:11434", "model": ""}, "log_questions": True}
     if p.exists():
         user = json.loads(p.read_text("utf-8"))
         s["llm"].update(user.get("llm", {}))
         s["log_questions"] = user.get("log_questions", True)
+    if os.environ.get("LABTRACE_ALLOW_REMOTE_LLM") == "1" and os.environ.get("LABTRACE_LLM_URL") and os.environ.get("LABTRACE_LLM_MODEL"):
+        s["llm"] = {
+            "enabled": True,
+            "kind": os.environ.get("LABTRACE_LLM_KIND", "openai"),
+            "url": os.environ["LABTRACE_LLM_URL"],
+            "model": os.environ["LABTRACE_LLM_MODEL"],
+            "api_key": os.environ.get("LABTRACE_LLM_API_KEY"),
+            "allow_remote": True,
+        }
+    if os.environ.get("LABTRACE_NO_LOG") == "1":
+        s["log_questions"] = False
     return s
 
 
 def save_settings(home, s: dict):
     if s["llm"].get("url"):
-        check_local_url(s["llm"]["url"])
+        check_local_url(s["llm"]["url"], allow_remote=bool(s["llm"].get("allow_remote")))
     (Path(home.path) / "settings.json").write_text(json.dumps(s, ensure_ascii=False, indent=2), "utf-8")
 
 
@@ -342,7 +410,8 @@ class Agent:
         self.settings = settings or load_settings(home)
         if llm is None and self.settings["llm"].get("enabled") and self.settings["llm"].get("model"):
             c = self.settings["llm"]
-            llm = LocalLLM(c["url"], c["model"], c.get("kind", "ollama"))
+            llm = LocalLLM(c["url"], c["model"], c.get("kind", "ollama"),
+                           api_key=c.get("api_key"), allow_remote=bool(c.get("allow_remote")))
         self.llm = llm
 
     def _run(self, it: Intent):

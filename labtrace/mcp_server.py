@@ -32,9 +32,10 @@ NOTICE = ("labtrace MCP 서버: 이 서버가 돌려주는 실험 자료는 연�
 TOOLS = [
     {"name": "find", "title": "연구 자료 찾기",
      "description": "모든 실험의 측정행·보고서 문장·슬라이드·일정·정정 사유와 색인된 폴더의 엑셀/PPT/PDF를 검색한다. "
-                    "검색어는 모두 포함(AND). 결과마다 실험/버전/보고서 절/슬라이드/파일 위치와 최신 여부(최신 승인본/초안/대체됨)를 준다.",
+                    "검색어는 조사·어미를 뺀 핵심 키워드 1~2개로 짧게 넣는다(예: 'm2', '프로브 교체', '오븐 예열', '재확인'). "
+                    "모든 검색어를 포함(AND)한 결과마다 실험/버전/보고서 절/슬라이드/파일 위치와 최신 여부(최신 승인본/초안/대체됨)를 준다.",
      "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string", "description": "검색어(공백으로 여러 개)"},
+         "query": {"type": "string", "description": "핵심 검색어(공백으로 구분, 조사·어미 제외)"},
          "kinds": {"type": "array", "items": {"type": "string", "enum": search.KINDS}},
          "since": {"type": "string", "description": "YYYY-MM-DD"},
          "until": {"type": "string", "description": "YYYY-MM-DD"},
@@ -58,15 +59,22 @@ TOOLS = [
          "exclude": {"type": "array", "items": {"type": "string"}}},
          "required": ["version"], "additionalProperties": False}},
     {"name": "brief_experiment", "title": "실험 즉시 정리",
-     "description": "실험 하나의 질문·현재 상태·핵심 수치(라벨 포함, 승인본 기준)·초안에서 바뀌는 점·일정·결정 필요·파일 위치를 정리한 텍스트.",
+     "description": "실험 하나의 질문·현재 상태·핵심 수치(라벨 포함, 승인본 기준)·초안에서 바뀌는 점·일정·결정 필요·파일 위치를 정리한 텍스트. "
+                    "today는 사용자가 특정 기준일을 명시했을 때만 넣고 평소에는 생략한다.",
      "inputSchema": {"type": "object", "properties": {
-         "experiment": {"type": "string"}, "today": {"type": "string", "description": "기준일 YYYY-MM-DD(생략 시 오늘)"}},
+         "experiment": {"type": "string"}, "today": {"type": "string", "description": "기준일 YYYY-MM-DD(생략 시 서버 기준일)"}},
          "required": ["experiment"], "additionalProperties": False}},
-    {"name": "brief_schedule", "title": "일정 정리",
-     "description": "기간 안의 작업·회의를 실험별로 정리(기한 경과는 기간 밖이어도 포함).",
+    {"name": "brief_schedule", "title": "기간 일정·내용 정리",
+     "description": "기간(from~to 또는 week) 안의 작업·회의 일정을 정리하며, include_content=true이면 해당 기간의 실험 노트(PDF)·발표(PPT)·엑셀·실험 수치 핵심 내용도 종합 정리한다. "
+                    "today는 사용자가 특정 기준일을 명시했을 때만 넣고 평소에는 생략한다.",
      "inputSchema": {"type": "object", "properties": {
          "week": {"type": "string", "enum": ["this", "next", "last"]},
-         "from": {"type": "string"}, "to": {"type": "string"}, "today": {"type": "string"}},
+         "from": {"type": "string", "description": "시작일 YYYY-MM-DD"},
+         "to": {"type": "string", "description": "종료일 YYYY-MM-DD"},
+         "today": {"type": "string"},
+         "include_content": {"type": "boolean", "description": "true이면 기간 내 문서(PDF·PPT·엑셀)·실험 결과·정정 내용까지 종합 요약"},
+         "query": {"type": "string", "description": "선택: 기간 내 특정 주제·키워드 필터"},
+         "experiment": {"type": "string", "description": "선택: 특정 실험 ID 필터"}},
          "additionalProperties": False}},
     {"name": "audit_numbers", "title": "숫자 대조(교차 검증)",
      "description": "색인한 엑셀 정리본·발표 PPT의 표·차트·측정 행 숫자를 승인본/초안 계산값과 표시 자릿수 기준으로 대조해 "
@@ -145,11 +153,26 @@ class Server:
         return b["markdown"], None
 
     def t_brief_schedule(self, a):
+        if a.get("experiment"):
+            self._need_exp(a["experiment"])
         on = self._day(a.get("today")) or versions.today()
         if a.get("from"):
             st, en = date.fromisoformat(a["from"]), date.fromisoformat(a.get("to") or a["from"])
         else:
             st, en = brief_mod.week_range(on, a.get("week", "this"))
+        if a.get("include_content"):
+            b = brief_mod.period_content_brief(
+                self.home, st, en, query=a.get("query"), exp=a.get("experiment"),
+                allow=self.allow, include_unlinked=(self.allow is None or self.include_unlinked), on=on,
+            )
+            return b["markdown"], {
+                "citations": b["citations"],
+                "doc_count": b["doc_count"],
+                "exp_count": b["exp_count"],
+                "task_count": b["task_count"],
+                "start": b["start"],
+                "end": b["end"],
+            }
         b = brief_mod.schedule_brief(self.home, st, en, on, allow=self.allow)
         return b["markdown"], None
 
@@ -180,6 +203,9 @@ class Server:
                 return None  # 클라이언트의 응답(서버는 요청을 보내지 않으므로 무시)
             return _err(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
         mid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
+        meta = (params.get("_meta") or {}) if isinstance(params, dict) else {}
+        modern = (meta.get("io.modelcontextprotocol/protocolVersion") == "2026-07-28"
+                  or meta.get("io.modelcontextprotocol/protocol-version") == "2026-07-28")
         is_note = "id" not in msg
         try:
             if method == "initialize":
@@ -188,12 +214,23 @@ class Server:
                           "capabilities": {"tools": {"listChanged": False}},
                           "serverInfo": {"name": "labtrace", "title": "labtrace 연구 자료 도구", "version": __version__},
                           "instructions": NOTICE}
+            elif method == "server/discover":
+                result = {"supportedVersions": ["2026-07-28", *SUPPORTED_VERSIONS],
+                          "capabilities": {"tools": {"listChanged": False}},
+                          "instructions": NOTICE,
+                          "resultType": "complete",
+                          "ttlMs": 0,
+                          "cacheScope": "private",
+                          "_meta": {"io.modelcontextprotocol/serverInfo": {
+                              "name": "labtrace", "title": "labtrace 연구 자료 도구", "version": __version__}}}
             elif method == "ping":
-                result = {}
+                result = {"resultType": "complete"} if modern else {}
             elif method == "tools/list":
-                result = {"tools": TOOLS}
+                result = {"tools": TOOLS, "resultType": "complete", "ttlMs": 0, "cacheScope": "private"} if modern else {"tools": TOOLS}
             elif method == "tools/call":
                 result = self.call(params)
+                if modern:
+                    result = {**result, "resultType": "complete"}
             elif method.startswith("notifications/"):
                 return None
             else:
@@ -234,6 +271,132 @@ class _Protocol(Exception):
 
 def _err(mid, code, message):
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
+
+
+# ---- MCP Streamable HTTP (원격 배포 · Be My Agent 빌더 연동용)
+
+CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": (
+        "Content-Type, Accept, Authorization, x-api-key, Mcp-Session-Id, "
+        "MCP-Protocol-Version, MCP-Method, MCP-Name, Last-Event-ID"
+    ),
+    "Access-Control-Expose-Headers": "Mcp-Session-Id, MCP-Protocol-Version",
+}
+
+
+def check_mcp_auth(headers, api_key: str | None) -> bool:
+    """api_key가 설정된 경우 x-api-key 또는 Authorization: Bearer <key> 헤더를 확인한다."""
+    if not api_key:
+        return True
+    xkey = (headers.get("x-api-key") or "").strip()
+    if xkey == api_key:
+        return True
+    auth = (headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer ") and auth[7:].strip() == api_key:
+        return True
+    return False
+
+
+def handle_http_mcp(srv: Server, method: str, headers, body: bytes = b"",
+                    api_key: str | None = None) -> tuple[int, dict[str, str], bytes]:
+    """MCP Streamable HTTP 요청 1건을 처리해 (HTTP 상태코드, 응답 헤더, 응답 바이트)를 돌려준다.
+
+    Stateless 모드로 동작한다(Mcp-Session-Id 미발급 → 다중 인스턴스·재시작에도 세션 만료 없음).
+    - OPTIONS: 204 No Content (CORS preflight)
+    - DELETE : 200 OK (세션 종료 요청 수락)
+    - GET    : Accept에 text/event-stream이 있으면 405 Method Not Allowed(스펙 준수), 그 외 200 메타데이터 JSON
+    - POST   : 알림(notification)만 있으면 202 Accepted(빈 본문), 요청이면 200 OK(application/json)
+    """
+    method = method.upper()
+    if method == "OPTIONS":
+        return 204, dict(CORS_HEADERS), b""
+    if not check_mcp_auth(headers, api_key):
+        err = _err(None, -32001, "Unauthorized: valid x-api-key or Bearer token required")
+        return (401, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "WWW-Authenticate": "Bearer"},
+                json.dumps(err, ensure_ascii=False).encode("utf-8"))
+    if method == "DELETE":
+        return 200, dict(CORS_HEADERS), b""
+    if method == "GET":
+        accept = (headers.get("Accept") or "").lower()
+        if "text/event-stream" in accept:
+            return 405, {**CORS_HEADERS, "Allow": "POST, DELETE, OPTIONS"}, b""
+        info = {"name": "labtrace", "version": __version__, "transport": "streamable-http",
+                "status": "ok", "tools": [t["name"] for t in TOOLS]}
+        return (200, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
+                json.dumps(info, ensure_ascii=False).encode("utf-8"))
+    if method != "POST":
+        return 405, {**CORS_HEADERS, "Allow": "GET, POST, DELETE, OPTIONS"}, b""
+    try:
+        msg = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return (400, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
+                json.dumps(_err(None, -32700, "Parse error"), ensure_ascii=False).encode("utf-8"))
+    if isinstance(msg, list):
+        if not msg:
+            return (400, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
+                    json.dumps(_err(None, -32600, "Invalid Request"), ensure_ascii=False).encode("utf-8"))
+        outs = [r for r in (srv.handle(m) for m in msg) if r is not None]
+        if not outs:
+            return 202, dict(CORS_HEADERS), b""
+        return (200, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
+                json.dumps(outs, ensure_ascii=False).encode("utf-8"))
+    out = srv.handle(msg)
+    if out is None:
+        return 202, dict(CORS_HEADERS), b""
+    return (200, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
+            json.dumps(out, ensure_ascii=False).encode("utf-8"))
+
+
+def serve_http(home, host="0.0.0.0", port=8000, allow_exps=None, include_unlinked=False, api_key: str | None = None):
+    """단독 Streamable HTTP MCP 서버 실행(/mcp 및 /health 제공)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    srv_mcp = Server(home, allow_exps, include_unlinked)
+
+    class MCPHandler(BaseHTTPRequestHandler):
+        def _dispatch(self):
+            path = self.path.split("?", 1)[0].rstrip("/") or "/"
+            if self.command == "GET" and path in ("/health", "/healthz", "/readyz"):
+                payload = json.dumps({"status": "ok", "app": "labtrace-mcp", "version": __version__}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+            if path in ("/mcp", "/"):
+                n = int(self.headers.get("Content-Length", 0) or 0)
+                body = self.rfile.read(n) if n > 0 else b""
+                code, hdrs, data = handle_http_mcp(srv_mcp, self.command, self.headers, body, api_key=api_key)
+                self.send_response(code)
+                for k, v in hdrs.items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if data:
+                    self.wfile.write(data)
+                return
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST = do_DELETE = do_OPTIONS = _dispatch
+
+        def log_message(self, *a):
+            pass
+
+    httpd = ThreadingHTTPServer((host, port), MCPHandler)
+    scope = ", ".join(sorted(allow_exps)) if allow_exps else "전체 실험"
+    print(f"labtrace MCP Streamable HTTP 서버: http://{host}:{port}/mcp (노출 범위: {scope})", file=sys.stderr, flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+    return 0
 
 
 def serve_stdio(home, allow_exps=None, include_unlinked=False, stdin=None, stdout=None):

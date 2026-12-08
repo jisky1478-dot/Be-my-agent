@@ -130,9 +130,26 @@ def main(argv=None):
     s.add_argument("--url", help="로컬 서버 주소(기본: Ollama http://127.0.0.1:11434, OpenAI 호환 http://127.0.0.1:1234)")
     s.add_argument("--test", action="store_true", help="연결 시험(질문 1개)")
     s.add_argument("--no-log", action="store_true", help="질문 기록(agent_log.jsonl) 끄기")
-    s = sp.add_parser("mcp-serve", help="MCP 서버(stdio, 읽기 전용 도구) — 결과는 연결한 클라이언트/모델 제공자로 전달됨")
+    s = sp.add_parser("mcp-serve", help="MCP 서버(stdio 또는 Streamable HTTP, 읽기 전용 도구)")
     s.add_argument("--allow-exp", action="append", help="노출할 실험 ID(여러 번). 생략하면 전체")
     s.add_argument("--include-unlinked-folders", action="store_true", help="실험에 연결 안 된 폴더 자료도 노출(--allow-exp 사용 시)")
+    s.add_argument("--http", action="store_true", help="stdio 대신 Streamable HTTP(/mcp) 서버로 실행")
+    s.add_argument("--host", default="0.0.0.0", help="--http 바인드 주소(기본 0.0.0.0)")
+    s.add_argument("--port", type=int, default=int(os.environ.get("LABTRACE_PORT", "8000")), help="--http 포트(기본 8000, 빌더 호환)")
+    s.add_argument("--preload-demo", action="store_true", help="홈이 비어 있으면 합성 데모 데이터 자동 구축·색인")
+    s.add_argument("--api-key", default=os.environ.get("LABTRACE_API_KEY"), help="선택: MCP 요청 인증 키(x-api-key 또는 Bearer)")
+    s = sp.add_parser("preload-demo", help="★ 홈이 비어 있으면 합성 데모 데이터(쿠키·겔·엑셀·PPT·PDF)를 멱등하게 구축·색인")
+    s.add_argument("--live-clock", action="store_true", help="데모 기준일(2026-12-07) 대신 실제 현재 시각 사용")
+    s = sp.add_parser("cloud-serve", help="★ Be My Agent 빌더·클라우드 배포용 통합 서버(Streamable HTTP /mcp + 웹 탐색기 / + /health)")
+    s.add_argument("--host", default=os.environ.get("LABTRACE_HOST", "0.0.0.0"), help="바인드 주소(기본 0.0.0.0)")
+    s.add_argument("--port", type=int, default=int(os.environ.get("LABTRACE_PORT", "8000")), help="포트(기본 8000, 빌더 규격 준수·8080 회피)")
+    s.add_argument("--preload-demo", action="store_true", help="홈이 비어 있으면 합성 데모 데이터 자동 구축·색인")
+    s.add_argument("--live-clock", action="store_true", help="데모 기준일(2026-12-07) 고정 해제")
+    s.add_argument("--readonly-web", action="store_true", help="웹 화면에서 자료 추가·변경을 잠금(기본은 자료 추가 허용)")
+    s.add_argument("--writable-web", action="store_true", help="웹 화면 자료 추가·변경 허용(기본값)")
+    s.add_argument("--allow-exp", action="append", help="MCP 노출 실험 ID 제한(생략 시 전체)")
+    s.add_argument("--include-unlinked-folders", action="store_true", help="--allow-exp 사용 시 미연결 폴더도 노출")
+    s.add_argument("--api-key", default=os.environ.get("LABTRACE_API_KEY"), help="선택: /mcp 인증 키(x-api-key 또는 Bearer)")
     # 기록·버전
     s = sp.add_parser("exp", help="실험 목록/추가"); s.add_argument("id", nargs="?"); s.add_argument("--title")
     s = sp.add_parser("design", help="설계 카드 등록/점검"); s.add_argument("json", nargs="?"); s.add_argument("--by", default="연구자")
@@ -258,9 +275,28 @@ def main(argv=None):
                 from .agent import build_vocab
                 it = LocalLLM(c["url"], c["model"], c["kind"]).route("m2 어디 있었지?", build_vocab(home))
                 print("연결 성공 — 도구 선택:", it.tool if it else "(도구 호출 없음: tool calling 지원 모델인지 확인)", it.args if it else "")
+        elif a.cmd == "preload-demo":
+            from .demo_data import ensure_demo
+            r = ensure_demo(home, pin_demo_clock=not a.live_clock)
+            _p(r)
         elif a.cmd == "mcp-serve":
+            if a.preload_demo or os.environ.get("LABTRACE_PRELOAD_DEMO") == "1":
+                from .demo_data import ensure_demo
+                ensure_demo(home, pin_demo_clock=True)
+            if a.http:
+                from .mcp_server import serve_http
+                return serve_http(home, host=a.host, port=a.port, allow_exps=a.allow_exp,
+                                  include_unlinked=a.include_unlinked_folders, api_key=a.api_key)
             from .mcp_server import serve_stdio
             serve_stdio(home, a.allow_exp, a.include_unlinked_folders)
+        elif a.cmd == "cloud-serve":
+            if a.preload_demo or os.environ.get("LABTRACE_PRELOAD_DEMO") == "1":
+                from .demo_data import ensure_demo
+                info = ensure_demo(home, pin_demo_clock=not a.live_clock)
+                print(f"데모 워크스페이스 확인 완료: 실험 {info['experiments']} · 색인 파일 {info['indexed_files']}개", flush=True)
+            from .web import serve_cloud
+            return serve_cloud(home, host=a.host, port=a.port, readonly_web=bool(a.readonly_web),
+                               allow_exps=a.allow_exp, include_unlinked=a.include_unlinked_folders, api_key=a.api_key)
         elif a.cmd == "sources":
             for src in folder_index.list_sources(home):
                 print(f"[{src['id']}] {src['path']}  실험 {src['experiment_id'] or '—'} · 마지막 색인 {src['last_scan_at']}")

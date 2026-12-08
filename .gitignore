@@ -6,3 +6,5 @@ build/
 *.egg-info/
 labhome_demo/
 labhome*_연구실폴더/
+.venv/
+.mcpvenv/

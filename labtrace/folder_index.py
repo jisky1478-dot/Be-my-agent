@@ -40,8 +40,9 @@ CREATE INDEX IF NOT EXISTS ext_chunks_file ON ext_chunks(file_id);
 
 
 def init(home):
-    home.conn.executescript(SCHEMA)
-    home.conn.commit()
+    with home._lock:
+        home.conn.executescript(SCHEMA)
+        home.conn.commit()
 
 
 # ------------------------------------------------------------------ xlsx
@@ -266,7 +267,9 @@ def read_pdf(path: Path) -> list[dict]:
     if r.is_encrypted:
         try:
             ok = r.decrypt("")
-        except Exception:
+        except Exception as e:
+            if "cryptography" in str(e).lower():
+                raise ValueError("AES 암호화 PDF입니다 — 암호를 풀어 저장하거나 'pip install cryptography'를 설치해 주세요.") from e
             ok = 0
         if not ok:
             raise ValueError("암호가 걸린 PDF입니다 — 암호를 풀어 저장한 뒤 넣어 주세요.")
@@ -386,9 +389,10 @@ def _index_one(home, src, root: Path, p: Path, rep: dict) -> str | None:
         fid = cur.lastrowid
         if status == "색인됨":
             rep["new"].append(rel)
-    home.conn.executemany("INSERT INTO ext_chunks VALUES(?,?,?,?,?)",
-                          [(fid, i, c["loc"], c["text"], _search_text(rel, c, kind)) for i, c in enumerate(chunks)])
-    home.conn.commit()
+    with home._lock:
+        home.conn.executemany("INSERT INTO ext_chunks VALUES(?,?,?,?,?)",
+                              [(fid, i, c["loc"], c["text"], _search_text(rel, c, kind)) for i, c in enumerate(chunks)])
+        home.conn.commit()
     return rel
 
 
