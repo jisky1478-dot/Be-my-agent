@@ -381,3 +381,25 @@ def test_tool_results_hide_server_paths_and_keep_full_reasons(tmp_path, monkeypa
     txt = s.call({"name": "where_to_fix", "arguments": {"row": "m2"}})["content"][0]["text"]
     assert "파일: published/v1/report.html" in txt and "파일: drafts/v2/report.html" in txt
     assert "정정자: 연구자1)" in txt   # 사유 끝까지 보임(예전엔 '정정자: 연구…'로 잘림)
+
+
+def test_tool_results_fit_builder_budget(tmp_path, monkeypatch):
+    """v0.9.2: 빌더는 도구 결과(본문+구조 데이터)를 6,000자에서 자른다 → 데모 질문 결과가 모두 예산 안에 들어와야 한다."""
+    monkeypatch.setenv("LABTRACE_NOW", "2026-12-07T10:00:00")
+    import json
+    from labtrace.db import Home
+    from labtrace.mcp_server import RESULT_BUDGET, Server
+    h = Home(tmp_path / "h")
+    from labtrace import cli
+    cli.main(["--home", str(h.path), "preload-demo"])
+    s = Server(h)
+    for name, args in [("where_to_fix", {"row": "m2"}), ("where_to_fix", {"formulation": "A"}),
+                       ("where_to_fix", {"batch": "C10-2"}), ("find", {"query": "m2"}),
+                       ("brief_schedule", {"from": "2026-11-16", "to": "2026-12-01", "include_content": True}),
+                       ("preview_correction", {"version": "v1", "exclude": ["m4"]})]:
+        r = s.call({"name": name, "arguments": args})
+        total = len(r["content"][0]["text"]) + len(json.dumps(r.get("structuredContent", {}), ensure_ascii=False))
+        assert not r["isError"] and total <= 6000, (name, args, total)
+    w = s.call({"name": "where_to_fix", "arguments": {"row": "m2"}})
+    assert w["structuredContent"]["hits"][0]["report"] == "published/v1/report.html"
+    assert "〔추정〕" in w["content"][0]["text"] and "정정자: 연구자1)" in w["content"][0]["text"]
