@@ -58,7 +58,8 @@ def to_items(home, results: list[dict], query: str = "") -> list[dict]:
             title = Path(d.get("file") or d["where"]).name
             loc = d.get("loc", "")
             if " · 부분 일치" in d["where"]:
-                loc += " ·" + d["where"].split(" ·", 1)[1].split("부분 일치", 1)[0] + "부분 일치" + d["where"].split("부분 일치", 1)[1]
+                # where = '파일 · 위치 · 부분 일치 …' — 위치는 loc에 이미 있으므로 '부분 일치 …'만 덧붙인다(중복 표기 방지)
+                loc += " · 부분 일치" + d["where"].split("부분 일치", 1)[1]
             pv = _pv(t="file", id=d.get("file_id"), loc=d.get("loc", ""), q=query)
         elif k == "문장":
             m = re.search(r"슬라이드 (\d+)", d["where"])
@@ -808,6 +809,161 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
   #view-workspace.on{grid-template-columns:1fr}
   #right-pane{border-top:1px solid var(--line)}
 }
+</style>
+<style id="grok-theme">
+/* v0.9.1 대화형 다크 테마 — 검은 배경 · 가운데 큰 둥근 입력창 · 칩 · 카드 없는 답변.
+   기존 규칙 뒤에 덮어쓰는 방식(아이디·클래스·문구는 그대로). 문서 미리 보기(.xl .slide .doc)는 원본 충실도를 위해 밝게 둔다. */
+:root{
+  --bg:#0b0b0c;--surface:#141416;--subtle:#1a1a1d;--subtle2:#232327;
+  --ink:#f2f2f3;--ink2:#c7c7cc;--muted:#8e8e95;
+  --line:#26262a;--line-strong:#3a3a40;
+  --acc:#f2f2f3;--acc-hover:#ffffff;--acc-soft:rgba(255,255,255,.07);--acc-border:#4a4a52;
+  --hl:#facc15;--warn-bg:rgba(239,68,68,.12);--warn-ink:#fca5a5;--warn-line:rgba(239,68,68,.35);
+  --draft-bg:rgba(245,158,11,.12);--draft-ink:#fcd34d;
+  --radius:16px;--radius-sm:10px;
+  --shadow-sm:none;--shadow-md:0 12px 40px rgba(0,0,0,.55);
+  color-scheme:dark;
+}
+body{background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+::selection{background:rgba(255,255,255,.22)}
+*{scrollbar-color:#3a3a40 transparent}
+:focus-visible{outline:2px solid #f2f2f3;outline-offset:2px}
+.hero-input:focus-visible,.chat-input:focus-visible,.inp:focus-visible{outline:none}
+/* 상단 바: 배경과 하나로 */
+.topbar{background:var(--bg);border-bottom:1px solid transparent}
+.brand-btn svg rect{fill:#f2f2f3}.brand-btn svg circle,.brand-btn svg path{stroke:#0b0b0c}
+.brand-btn:hover{background:var(--subtle)}
+.nav-tabs{background:transparent;border:0;gap:2px}
+.nav-tab{color:var(--muted);border-radius:999px;padding:7px 14px}
+.nav-tab:hover{color:var(--ink);background:var(--subtle)}
+.nav-tab.on{background:var(--subtle2);color:var(--ink);box-shadow:none}
+.nav-tab.on .nav-count,.nav-count{background:var(--line-strong);color:var(--ink)}
+/* 버튼: 주 버튼은 흰 바탕·검은 글자 */
+.btn{background:transparent;border-color:var(--line-strong);color:var(--ink2);border-radius:999px}
+.btn:hover{background:var(--subtle2);border-color:var(--acc-border);color:var(--ink)}
+.btn.pri{background:#f2f2f3;border-color:#f2f2f3;color:#0b0b0c}
+.btn.pri:hover{background:#fff;border-color:#fff;color:#000}
+.btn.ghost{border-color:transparent}
+/* 홈: 가운데 정렬된 큰 질문 + 알약 모양 입력창 */
+#view-home{padding-top:6vh}
+.hero-box{background:transparent;border:0;box-shadow:none;padding:12px 0 8px;max-width:780px;margin:0 auto 28px}
+.hero-top{justify-content:center;text-align:center;margin-bottom:26px}
+.hero-top h2{font-size:34px;font-weight:650;letter-spacing:-.8px;margin-bottom:10px}
+.hero-top>div{min-width:0;width:100%}
+.hero-top p{font-size:14.5px;color:var(--muted);max-width:620px;margin:0 auto}
+.hero-top p b{color:var(--ink2);font-weight:600}
+.hero-form{position:relative;gap:0;align-items:center;background:var(--surface);border:1px solid var(--line-strong);
+  border-radius:30px;padding:6px 6px 6px 0;transition:border-color .15s,box-shadow .15s}
+.hero-form:focus-within{border-color:#5a5a62;box-shadow:0 0 0 4px rgba(255,255,255,.04)}
+.hero-input-wrap svg{color:var(--muted);left:20px}
+.hero-input{background:transparent!important;border:0!important;box-shadow:none!important;padding:14px 14px 14px 50px;font-size:16px;color:var(--ink)}
+.hero-input::placeholder,.chat-input::placeholder,.inp::placeholder{color:#6f6f76}
+.send-btn{flex:none;width:44px;height:44px;padding:0!important;border-radius:50%!important;justify-content:center}
+.send-btn svg{display:block}
+.hero-examples{justify-content:center;margin-top:16px;gap:8px}
+.hero-examples>span{display:none}
+.ex-pill{background:transparent;border:1px solid var(--line-strong);color:var(--ink2);padding:7px 14px;font-size:12.5px}
+.ex-pill:hover{background:var(--subtle2);border-color:var(--acc-border);color:var(--ink)}
+.demo-banner{background:var(--subtle);border:1px solid var(--line);color:var(--ink2);border-radius:14px;max-width:780px;margin:0 auto 18px}
+.demo-banner b{color:var(--ink)}
+.wf-card,.panel-card{background:var(--surface);border:1px solid var(--line);box-shadow:none;border-radius:18px}
+.wf-card:hover{border-color:var(--line-strong)}
+.wf-card p{color:var(--muted)}
+.mini-row{background:var(--subtle);border-color:transparent}
+.mini-row:hover{background:var(--subtle2);border-color:var(--line-strong)}
+/* 워크스페이스 */
+#left-pane{background:var(--bg);border-right:1px solid var(--line)}
+.sec-head{background:var(--bg);border-bottom:1px solid var(--line)}
+#chat-feed{background:var(--bg);padding:22px 20px;gap:20px}
+.msg-user{background:var(--subtle2);color:var(--ink);border-radius:22px;padding:11px 16px;box-shadow:none;max-width:80%}
+.msg-agent{background:transparent;border:0;box-shadow:none;padding:2px 2px 0;border-radius:0}
+.trace-bar{border-bottom:1px solid var(--line)}
+.trace-badge{background:var(--subtle2);color:var(--ink)}
+.trace-src{background:var(--subtle);color:var(--muted)}
+.agent-body{font-size:14.5px;line-height:1.75}
+.agent-body h3{color:var(--ink)}
+.agent-body pre{background:var(--surface);border-color:var(--line)}
+.cit-box{border-top:1px solid var(--line)}
+.chat-form{background:var(--bg);border-top:0;padding:10px 16px 16px}
+.chat-form{position:relative}
+.chat-input{background:var(--surface);border:1px solid var(--line-strong);border-radius:26px;padding:13px 18px;font-size:14.5px;color:var(--ink)}
+.chat-input:focus{background:var(--surface);border-color:#5a5a62;box-shadow:0 0 0 4px rgba(255,255,255,.04)}
+.form-card,.search-bar,#filters,#cal-scroll{background:var(--bg);border-color:var(--line)}
+.inp{background:var(--surface);border-color:var(--line-strong);color:var(--ink);border-radius:10px}
+.inp:focus{border-color:#5a5a62}
+input[type=date]::-webkit-calendar-picker-indicator{filter:invert(.85)}
+.scroll-out,#period-out{background:var(--bg)}
+#period-out{border-color:var(--line)}
+.cal-card{background:var(--surface);border-color:var(--line)}
+.cal-title:hover{background:var(--subtle2);color:var(--ink)}
+.mchip{background:transparent;border-color:var(--line-strong);color:var(--ink2)}
+.mchip.on{background:#f2f2f3;color:#0b0b0c;border-color:#f2f2f3}
+.cal-cell{background:var(--subtle);border-color:var(--line)}
+.cal-cell.has{background:#17191b}
+.cal-cell:hover{border-color:var(--acc-border)}
+.cal-cell.sel{background:rgba(255,255,255,.10);border-color:#6a6a72}
+.cal-cell.edge{outline-color:#f2f2f3}
+.cal-cell.today .dn::after{background:#f2f2f3;color:#0b0b0c}
+.cal-cell .dn{color:var(--ink2)}
+.cal-wd.we,.cal-cell.we .dn{color:#fbbf24}
+.cal-cell .mt{color:#fcd34d}.cal-cell .ev-mark,.cal-legend .ev-mark{color:#c4b5fd}
+.k-PPT{background:rgba(249,115,22,.18);color:#fdba74}.k-PDF{background:rgba(239,68,68,.18);color:#fca5a5}
+.k-엑셀{background:rgba(34,197,94,.18);color:#86efac}.k-bad{background:var(--subtle2);color:var(--muted)}
+.seg-switch{background:var(--subtle)}.seg-btn.on{background:var(--subtle2);color:var(--ink)}
+.flt{background:transparent;border-color:var(--line-strong);color:var(--muted)}
+.flt.on{background:#f2f2f3;color:#0b0b0c;border-color:#f2f2f3}
+.item{background:var(--surface);border-color:var(--line);border-radius:14px}
+.item:hover{background:var(--subtle);border-color:var(--line-strong)}
+.item.sel{background:var(--subtle2);border-color:#6a6a72;box-shadow:inset 3px 0 0 #f2f2f3}
+.it-loc{color:#d4d4d8}
+.b-XLSX{background:rgba(34,197,94,.16);color:#86efac}.b-PDF{background:rgba(239,68,68,.16);color:#fca5a5}
+.b-PPTX{background:rgba(249,115,22,.16);color:#fdba74}.b-보고서{background:rgba(59,130,246,.18);color:#93c5fd}
+.b-측정표,.b-원본{background:rgba(139,92,246,.18);color:#c4b5fd}.b-일정{background:rgba(245,158,11,.16);color:#fcd34d}
+.b-설계{background:var(--subtle2);color:var(--ink2)}
+.tag{background:var(--subtle2);color:var(--ink2)}.tag.ok{background:rgba(34,197,94,.16);color:#86efac}
+mark{background:var(--hl);color:#111}
+/* 오른쪽 근거 뷰어: 어두운 바탕 위 밝은 문서 */
+#right-pane{background:#0f0f11}
+#pv-head{background:var(--bg);border-bottom:1px solid var(--line)}
+#pv-body{background:#0f0f11}
+.pv-empty svg{stroke:#55555c}
+.pv-note{border-color:rgba(245,158,11,.35)}
+.deck-tabs{background:#0f0f11}
+.deck-tab,.pv-tab{background:transparent;border-color:var(--line-strong);color:var(--ink2)}
+.deck-tab.on,.pv-tab.on{background:#f2f2f3;color:#0b0b0c;border-color:#f2f2f3}
+.slide-wrap figcaption{color:var(--muted)}
+.slide-wrap.target figcaption{color:#fdba74}
+.notes{background:#1a1a1d;color:var(--ink2);border-color:var(--line)}
+.pdf-text{color:var(--ink)}
+table.plain td,table.plain th{border-color:var(--line)}table.plain th{background:var(--subtle)}
+table.plain tr.hit td{background:rgba(250,204,21,.18)}
+.doc table.plain td,.doc table.plain th{border-color:#e2e8f0}.doc table.plain th{background:#f8fafc}
+.doc{color:#0f172a}
+/* 하단 · 팝업 · 알림 */
+footer{background:var(--bg);border-top:1px solid var(--line);color:var(--muted)}
+footer .lock{color:var(--ink2)}
+#drop{background:rgba(0,0,0,.86)}
+.pop{background:var(--surface);border-color:var(--line-strong)}
+.pop select{background:var(--subtle);color:var(--ink);border-color:var(--line-strong)}
+#toast{background:#1c1c1f;border:1px solid var(--line-strong);color:var(--ink)}
+.kbd{background:var(--subtle);border-color:var(--line-strong);color:var(--ink2)}
+.empty{color:var(--muted)}
+@media (max-width:640px){
+  body{grid-template-rows:auto 1fr auto;grid-template-columns:minmax(0,1fr)}
+  .topbar>*{min-width:0}
+  .topbar{flex-wrap:wrap;gap:6px;padding:8px 12px}
+  .brand-btn span{display:none}
+  .nav-tabs{order:3;width:100%;overflow-x:auto}
+  .hero-top h2{font-size:26px}
+  #view-home{padding:20px 14px 32px}
+  #right-pane{max-height:60vh}
+  .pop{right:12px;left:12px;width:auto}
+  #toast{left:12px;right:12px;width:auto}
+  footer{flex-wrap:wrap;padding:6px 12px;gap:6px}
+  footer>span:last-child{display:none!important}
+  .nav-tabs{scrollbar-width:none}
+  .hero-input{font-size:15px;text-overflow:ellipsis}
+}
 </style></head><body>
 
 <header class="topbar">
@@ -826,7 +982,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
   <div class="top-actions">
     <button type="button" class="btn sm" id="btn-toggle-wide" hidden>미리보기 접기</button>
     <button type="button" class="btn pri" id="b-add">＋ 자료 추가</button>
-    <button type="button" class="btn ghost" id="b-quit" title="로컬 서버 종료">⏻</button>
+    <button type="button" class="btn ghost" id="b-quit" title="로컬 서버 종료" aria-label="로컬 서버 종료">⏻</button>
   </div>
 </header>
 
@@ -848,7 +1004,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.2-4.2"/></svg>
             <input class="hero-input" id="hero-q" placeholder="에이전트에게 요청하세요 — 예) 11월 자료 내용 정리해줘 · 프로브 교체 기록 찾아줘">
           </div>
-          <button type="submit" class="btn pri" style="padding:0 22px;font-size:14.5px">에이전트 실행</button>
+          <button type="submit" class="btn pri send-btn" aria-label="에이전트 실행" title="에이전트 실행 (Enter)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
         </form>
         <div class="hero-examples">
           <span>예시 요청:</span>
@@ -932,7 +1088,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
         <div id="chat-feed"></div>
         <form class="chat-form" id="chat-form" autocomplete="off">
           <input class="chat-input" id="chat-q" placeholder="질문이나 지시를 입력하세요 (예: 11월 내용 정리해줘 / 프로브 교체 언제였지?)">
-          <button type="submit" class="btn pri">보내기</button>
+          <button type="submit" class="btn pri send-btn" aria-label="보내기" title="보내기 (Enter)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
         </form>
       </div>
 
@@ -1044,7 +1200,7 @@ footer a{color:var(--ink2);cursor:pointer;text-decoration:underline}
   <div class="hint">탐색기에서 파일이나 폴더를 <b>이 화면 아무 곳에나 끌어다 놓아도</b> 됩니다. 원본 파일은 바이트 그대로 복사되며, 진행률(%)을 보여 줍니다. 지원하지 않는 형식은 보내기 전에 걸러 냅니다.</div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="in-files" multiple accept=".xlsx,.xlsm,.pptx,.pdf" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0">
 <input type="file" id="in-dir" webkitdirectory multiple style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0">
 
@@ -1088,7 +1244,11 @@ async function loadState(){
   $('#f-stats').textContent=`색인 문서 ${s.indexed||0}개 · 프로젝트 ${(STATE.exps||[]).length}개`;
   $('#f-mode').textContent=`엔진: ${STATE.mode} · v${STATE.version}`;
   if(STATE.remote){$('#b-quit').hidden=true;$('#f-lib').hidden=true;$('#f-lock').textContent='☁ 클라우드 에이전트 모드 (원본 무결성 검증)'}
-  if(STATE.readonly){$('#b-add').hidden=true;$('#f-lock').textContent='☁ 읽기 전용 데모 모드'}
+  if(STATE.readonly){$('#b-add').hidden=true;$('#f-lock').textContent='☁ 읽기 전용 데모 모드';
+    /* 읽기 전용 배포에서는 업로드가 막혀 있으므로 홈 카드의 추가 버튼도 숨기고 안내를 바꾼다 */
+    $$('[data-open-upload]').forEach(b=>b.hidden=true);
+    const ac=$('[data-open-upload]')?.closest('.wf-card');
+    if(ac){ac.querySelector('h3').textContent='📂 내 자료로 써 보기';ac.querySelector('p').textContent='이 화면은 심사·체험용 읽기 전용 데모라 자료 추가가 꺼져 있습니다. 내 엑셀·PPT·PDF로 써 보려면 PC에서 run_labtrace.bat(또는 run_labtrace.sh)로 실행해 끌어다 놓으세요.'}}
   else{$('#b-add').hidden=false}
 
   const opts='<option value="">연결 안 함 (공통/미분류 문서)</option>'+(STATE.exps||[]).map(e=>`<option value="${esc(e.id)}">${esc(e.title)} (${esc(e.id)})</option>`).join('');
@@ -1104,7 +1264,7 @@ async function loadState(){
   /* 홈 화면: 샘플 안내 배너 + 최근 문서 + 프로젝트 목록 */
   const hasDemo=(STATE.exps||[]).some(e=>e.is_demo);
   $('#demo-banner-slot').innerHTML=hasDemo?`<div class="demo-banner">
-    <span>💡 <b>체험용 샘플 데이터</b>(식품 실험 예시: 엑셀·PPT·PDF와 프로젝트 2건)가 미리 들어 있습니다. 연구 자료가 아니어도 됩니다 — 업무 보고서·회의 자료·강의 PPT 등 내 문서를 <b>[＋ 자료 추가]</b>로 올려 보세요.</span>
+    <span>💡 <b>체험용 샘플 데이터</b>(식품 실험 예시: 엑셀·PPT·PDF와 프로젝트 2건)가 미리 들어 있습니다. ${STATE.readonly?'이 배포는 <b>읽기 전용 데모</b>라 자료 추가는 꺼져 있습니다 — 아래 예시 칩을 누르거나 질문을 입력해 바로 체험해 보세요.':'연구 자료가 아니어도 됩니다 — 업무 보고서·회의 자료·강의 PPT 등 내 문서를 <b>[＋ 자료 추가]</b>로 올려 보세요.'}</span>
   </div>`:'';
 
   const rec=await api('/api/recent');
