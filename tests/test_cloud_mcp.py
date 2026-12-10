@@ -134,7 +134,7 @@ def test_streamable_http_protocol_semantics(preloaded_home):
         # 6) DELETE /mcp & OPTIONS /mcp
         assert http_req(mcp_url, method="DELETE")[0] == 200
         code, rh, _ = http_req(mcp_url, method="OPTIONS")
-        assert code == 204 and "Access-Control-Allow-Origin" in rh
+        assert code == 204 and "Access-Control-Allow-Origin" not in rh  # v0.9.5: 기본은 교차 출처 허용 안 함
 
         # 7) 잘못된 JSON → 400 Parse error
         code, _rh, body = http_req(mcp_url, b"{bad json", hdr, "POST")
