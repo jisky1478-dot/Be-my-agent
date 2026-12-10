@@ -546,8 +546,36 @@ def check_mcp_auth(headers, api_key) -> bool:
     return ok
 
 
+# 인증 없이 열어 두는 메서드: 연결·도구 목록 조회는 자료를 내보내지 않는다(빌더 자동 검수·도구 목록 불러오기용).
+# 자료가 나가는 tools/call만 키를 요구한다.
+OPEN_METHODS = {"initialize", "ping", "tools/list", "server/discover"}
+
+
+def _needs_auth(msg) -> bool:
+    msgs = msg if isinstance(msg, list) else [msg]
+    for m in msgs:
+        if not isinstance(m, dict):
+            return True
+        meth = m.get("method")
+        if meth is None and ("result" in m or "error" in m):
+            continue
+        if not isinstance(meth, str) or not (meth in OPEN_METHODS or meth.startswith("notifications/")):
+            return True
+    return False
+
+
+def effective_api_key(api_key, require: bool):
+    """키 강제 모드에서 키가 없거나 약하면 서버는 그대로 띄우되(검수·연결 유지),
+    아무도 모르는 무작위 키를 걸어 tools/call을 모두 막는다(fail closed). (키, 경고 문구)를 돌려준다."""
+    prob = api_key_problem(api_key, require)
+    if not prob:
+        return api_key, None
+    import secrets
+    return secrets.token_urlsafe(32), f"{prob} → 도구 호출(tools/call)을 모두 잠급니다(연결·목록 조회는 가능)"
+
+
 def api_key_problem(api_key, require: bool) -> str | None:
-    """인증 키 강제 모드에서 키가 없거나 약하면 이유를 돌려준다(서버를 띄우지 않음)."""
+    """인증 키 강제 모드에서 키가 없거나 약하면 이유를 돌려준다."""
     if not require:
         return None
     keys = parse_list(api_key)
@@ -575,10 +603,6 @@ def handle_http_mcp(srv: Server, method: str, headers, body: bytes = b"",
     if len(body) > MAX_HTTP_BODY:
         return (413, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
                 json.dumps(_err(None, -32600, "Request too large"), ensure_ascii=False).encode("utf-8"))
-    if not check_mcp_auth(headers, api_key):
-        err = _err(None, -32001, "Unauthorized: valid x-api-key or Bearer token required")
-        return (401, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "WWW-Authenticate": "Bearer"},
-                json.dumps(err, ensure_ascii=False).encode("utf-8"))
     if method == "DELETE":
         return 200, dict(CORS_HEADERS), b""
     if method == "GET":
@@ -596,6 +620,11 @@ def handle_http_mcp(srv: Server, method: str, headers, body: bytes = b"",
     except (UnicodeDecodeError, json.JSONDecodeError):
         return (400, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
                 json.dumps(_err(None, -32700, "Parse error"), ensure_ascii=False).encode("utf-8"))
+    if _needs_auth(msg) and not check_mcp_auth(headers, api_key):
+        mid = msg.get("id") if isinstance(msg, dict) else None
+        err = _err(mid, -32001, "Unauthorized: valid x-api-key or Bearer token required")
+        return (401, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "WWW-Authenticate": "Bearer"},
+                json.dumps(err, ensure_ascii=False).encode("utf-8"))
     if isinstance(msg, list):
         if not msg:
             return (400, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
