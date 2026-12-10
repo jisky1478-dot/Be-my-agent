@@ -10,18 +10,17 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 import urllib.parse
 
 import pytest
 
-from conftest import ROOT
 from test_cloud_mcp import cloud_server, http_req, preloaded_home  # noqa: F401  (fixture 재사용)
 
 KEY = "contest-key-0123456789abcdef"
 LIST = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
+CALL = json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                   "params": {"name": "list_experiments", "arguments": {}}}).encode()
+INIT = json.dumps({"jsonrpc": "2.0", "id": 4, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}).encode()
 JSON = {"Content-Type": "application/json"}
 
 
@@ -73,28 +72,38 @@ def test_health_hides_inventory_in_mcp_only(mcp_only_server):
 def test_api_key_required_rotation_and_constant_time(mcp_only_server):
     from labtrace.mcp_server import check_mcp_auth
     with mcp_only_server(api_key=f"old-key-0123456789abcd,{KEY}") as base:
-        assert http_req(base + "/mcp", LIST, JSON, "POST")[0] == 401
-        assert http_req(base + "/mcp", LIST, {**JSON, "x-api-key": KEY[:-1]}, "POST")[0] == 401
-        assert http_req(base + "/mcp", LIST, {**JSON, "x-api-key": KEY}, "POST")[0] == 200
-        assert http_req(base + "/mcp", LIST, {**JSON, "x-api-key": "old-key-0123456789abcd"}, "POST")[0] == 200
-        assert http_req(base + "/mcp", LIST, {**JSON, "Authorization": f"Bearer {KEY}"}, "POST")[0] == 200
-        # 키 목록 전체 문자열이나 빈 키로는 통과하지 않는다
-        assert http_req(base + "/mcp", LIST, {**JSON, "x-api-key": f"old-key-0123456789abcd,{KEY}"}, "POST")[0] == 401
+        # 연결·목록 조회는 키 없이 응답(빌더 자동 검수 요구), 자료가 나가는 도구 호출은 키 필요
+        assert http_req(base + "/mcp", INIT, JSON, "POST")[0] == 200
+        assert http_req(base + "/mcp", LIST, JSON, "POST")[0] == 200
+        assert http_req(base + "/mcp", CALL, JSON, "POST")[0] == 401
+        batch = json.dumps([json.loads(LIST), json.loads(CALL)]).encode()
+        assert http_req(base + "/mcp", batch, JSON, "POST")[0] == 401   # 묶음 요청으로 우회 불가
+        assert http_req(base + "/mcp", CALL, {**JSON, "x-api-key": KEY[:-1]}, "POST")[0] == 401
+        assert http_req(base + "/mcp", CALL, {**JSON, "x-api-key": KEY}, "POST")[0] == 200
+        assert http_req(base + "/mcp", CALL, {**JSON, "x-api-key": "old-key-0123456789abcd"}, "POST")[0] == 200
+        assert http_req(base + "/mcp", CALL, {**JSON, "Authorization": f"Bearer {KEY}"}, "POST")[0] == 200
+        # 키 목록 전체 문자열로는 통과하지 않는다
+        assert http_req(base + "/mcp", CALL, {**JSON, "x-api-key": f"old-key-0123456789abcd,{KEY}"}, "POST")[0] == 401
     assert check_mcp_auth({"x-api-key": ""}, KEY) is False
     assert check_mcp_auth({}, None) is True
 
 
-def test_require_api_key_fails_closed():
-    from labtrace.mcp_server import api_key_problem
+def test_require_api_key_fails_closed(mcp_only_server):
+    """키 강제 모드에서 키가 없거나 짧으면 서버는 뜨되(검수·연결 유지) 도구 호출은 모두 잠긴다."""
+    from labtrace.mcp_server import api_key_problem, effective_api_key
     assert api_key_problem(None, True)
     assert api_key_problem("short", True)
     assert api_key_problem(KEY, True) is None
     assert api_key_problem(None, False) is None
-    env = {**os.environ, "LABTRACE_REQUIRE_API_KEY": "1", "PYTHONPATH": str(ROOT)}
-    env.pop("LABTRACE_API_KEY", None)
-    p = subprocess.run([sys.executable, "-m", "labtrace", "--home", str(ROOT / "_no_home_"), "cloud-serve", "--port", "0"],
-                       capture_output=True, text=True, timeout=60, env=env, cwd=str(ROOT))
-    assert p.returncode == 2 and "시작 거부" in p.stderr
+    assert effective_api_key(KEY, True) == (KEY, None)
+    assert effective_api_key(None, False) == (None, None)
+    locked, warn = effective_api_key(None, True)
+    assert locked and warn and "잠급니다" in warn
+    with mcp_only_server(api_key=locked) as base:
+        assert http_req(base + "/mcp", INIT, JSON, "POST")[0] == 200
+        assert http_req(base + "/mcp", LIST, JSON, "POST")[0] == 200
+        assert http_req(base + "/mcp", CALL, JSON, "POST")[0] == 401
+        assert http_req(base + "/mcp", CALL, {**JSON, "x-api-key": ""}, "POST")[0] == 401
 
 
 def test_cors_closed_by_default_and_allowlist(mcp_only_server):

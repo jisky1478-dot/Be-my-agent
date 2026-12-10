@@ -143,7 +143,11 @@ def test_streamable_http_protocol_semantics(preloaded_home):
 
 def test_mcp_api_key_authentication(preloaded_home):
     with cloud_server(preloaded_home, api_key="secret-contest-key") as base:
-        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
+        # v0.9.5: 연결·도구 목록 조회는 키 없이 열려 있고(빌더 자동 검수), 자료가 나가는 tools/call만 키를 요구한다
+        listing = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
+        assert http_req(base + "/mcp", listing, {"Content-Type": "application/json"}, "POST")[0] == 200
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                              "params": {"name": "list_experiments", "arguments": {}}}).encode()
         # 키 없음 / 틀린 키 → 401
         assert http_req(base + "/mcp", payload, {"Content-Type": "application/json"}, "POST")[0] == 401
         assert http_req(base + "/mcp", payload, {"Content-Type": "application/json", "x-api-key": "wrong"}, "POST")[0] == 401
