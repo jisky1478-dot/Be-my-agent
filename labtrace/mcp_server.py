@@ -497,7 +497,7 @@ def _err(mid, code, message):
 CORS_ALLOW = {
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": (
-        "Content-Type, Accept, Authorization, x-api-key, Mcp-Session-Id, "
+        "Content-Type, Accept, Authorization, x-api-key, X-Labtrace-Key, Mcp-Session-Id, "
         "MCP-Protocol-Version, MCP-Method, MCP-Name, Last-Event-ID"
     ),
     "Access-Control-Expose-Headers": "Mcp-Session-Id, MCP-Protocol-Version",
@@ -533,9 +533,12 @@ def check_mcp_auth(headers, api_key) -> bool:
     if not keys:
         return True
     cands = []
-    xkey = (headers.get("x-api-key") or "").strip()
-    if xkey:
-        cands.append(xkey)
+    # X-Labtrace-Key: 플랫폼 게이트웨이가 x-api-key·Authorization을 자체 인증용으로 바꿔 끼우는 환경에서도
+    # 서버 고유 키가 그대로 닿도록 겹치지 않는 전용 헤더를 먼저 본다.
+    for name in ("X-Labtrace-Key", "x-labtrace-key", "x-api-key", "X-Api-Key"):
+        v = (headers.get(name) or "").strip()
+        if v and v not in cands:
+            cands.append(v)
     auth = (headers.get("Authorization") or "").strip()
     if auth.lower().startswith("bearer "):
         cands.append(auth[7:].strip())
@@ -622,7 +625,7 @@ def handle_http_mcp(srv: Server, method: str, headers, body: bytes = b"",
                 json.dumps(_err(None, -32700, "Parse error"), ensure_ascii=False).encode("utf-8"))
     if _needs_auth(msg) and not check_mcp_auth(headers, api_key):
         mid = msg.get("id") if isinstance(msg, dict) else None
-        err = _err(mid, -32001, "Unauthorized: valid x-api-key or Bearer token required")
+        err = _err(mid, -32001, "Unauthorized: valid X-Labtrace-Key, x-api-key or Bearer token required")
         return (401, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "WWW-Authenticate": "Bearer"},
                 json.dumps(err, ensure_ascii=False).encode("utf-8"))
     if isinstance(msg, list):
