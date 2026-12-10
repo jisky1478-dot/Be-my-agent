@@ -74,6 +74,7 @@ jobs:
           c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$list" http://127.0.0.1:8002/mcp); echo "목록(키 없음) → $c"; test "$c" = "200"
           c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$call" http://127.0.0.1:8002/mcp); echo "호출(키 없음) → $c"; test "$c" = "401"
           c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'x-api-key: ci-key-0123456789abcdef' -d "$call" http://127.0.0.1:8002/mcp); echo "호출(키 있음) → $c"; test "$c" = "200"
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'x-api-key: platform-gateway-value' -H 'X-Labtrace-Key: ci-key-0123456789abcdef' -d "$call" http://127.0.0.1:8002/mcp); echo "호출(전용 헤더, 게이트웨이가 x-api-key 덮어씀) → $c"; test "$c" = "200"
           docker rm -f lt_key
 
       - name: Smoke test
