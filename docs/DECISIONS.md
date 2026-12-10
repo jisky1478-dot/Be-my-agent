@@ -149,7 +149,7 @@ Figlinq https://www.figlinq.com/ · SciNote https://knowledgebase.scinote.net/ �
 | 통로 | 이전 상태 | 바꾼 점 | 확인 |
 |---|---|---|---|
 | 웹 탐색기·파일 내려받기 (`/`, `/api/file`, `/files/...`, `/api/preview` 등) | 배포 컨테이너에서 누구나 인증 없이 열람·내려받기 가능(합성 데모라 피해는 없었음) | 배포 기본 CMD에 `--mcp-only`: `/mcp`·`/health` 외 모든 경로 404 | `tests/test_security.py`, CI `Default CMD is MCP-only` |
-| MCP 인증 | 키는 선택 사항, 문자열 `==` 비교 | `LABTRACE_REQUIRE_API_KEY=1`이면 키가 없거나 16자 미만일 때 시작 거부, 상수 시간 비교, 쉼표로 여러 키(교체 기간) | 테스트·CI `Required API key` |
+| MCP 인증 | 키는 선택 사항, 문자열 `==` 비교, 키를 걸면 연결·목록 조회까지 막힘 | 자료가 나가는 `tools/call`만 키 요구(연결·`tools/list`는 빌더 자동 검수를 위해 열어 둠, 묶음 요청 우회 차단). `LABTRACE_REQUIRE_API_KEY=1`인데 키가 없거나 16자 미만이면 서버는 뜨되 도구 호출을 모두 잠금. 상수 시간 비교, 쉼표로 여러 키(교체 기간) | 테스트·CI `Required API key` |
 | 브라우저 교차 출처(CORS) | `Access-Control-Allow-Origin: *` | 기본 허용 안 함, `LABTRACE_CORS_ORIGINS` 허용 목록만 | 테스트 |
 | 도구 결과 속 외부 주소 | 문서 원문의 주소·마크다운 이미지가 그대로 모델에 전달 → 답에 이미지로 옮겨지면 대화 내용이 주소로 샐 수 있음 | 외부 주소·마크다운 이미지/링크·HTML 태그를 `〔외부 주소 제거됨〕`으로 바꿈(수치·ID·날짜는 그대로) | 테스트 |
 | 대량 요청 | 본문 크기·인자 길이 제한 없음 | `/mcp` 본문 1 MB 초과 413, 도구 인자 문자열 1,000자 초과 거부 | 테스트 |
