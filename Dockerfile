@@ -36,7 +36,9 @@ USER appuser
 RUN python -m labtrace --home /app/demo_home preload-demo && \
     python -m labtrace --home /app/demo_home verify
 
+# 보안(v0.9.5): 배포 기본값은 --mcp-only. 웹 탐색기·파일 내려받기 경로를 닫고 /mcp·/health만 연다(데이터 반출 통로 최소화).
+# MCP 인증은 빌더 릴리즈의 시크릿 LABTRACE_API_KEY(16자 이상)와 환경 변수 LABTRACE_REQUIRE_API_KEY=1로 켠다(키가 없으면 시작 거부).
 # Be My Agent 빌더(Git 소스 빌드) 규격: 8080 사용 불가 → 기본 포트 8000 사용
 EXPOSE 8000
 
-CMD ["python", "-m", "labtrace", "cloud-serve", "--host", "0.0.0.0", "--port", "8000", "--preload-demo", "--readonly-web"]
+CMD ["python", "-m", "labtrace", "cloud-serve", "--host", "0.0.0.0", "--port", "8000", "--preload-demo", "--readonly-web", "--mcp-only"]
