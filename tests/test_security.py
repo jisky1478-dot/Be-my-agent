@@ -176,3 +176,13 @@ def test_remote_errors_do_not_leak_internals(preloaded_home):  # noqa: F811
         assert "root" not in info
         _, hdr, _ = http_req(base + "/")
         assert hdr.get("X-Frame-Options") == "SAMEORIGIN" and "frame-ancestors" in hdr.get("Content-Security-Policy", "")
+
+
+def test_dedicated_header_survives_gateway_override():
+    """플랫폼 게이트웨이가 x-api-key·Authorization을 자기 값으로 바꿔도 X-Labtrace-Key로 인증된다."""
+    from labtrace.mcp_server import check_mcp_auth
+    key = "contest-key-0123456789abcdef"
+    assert check_mcp_auth({"X-Labtrace-Key": key, "x-api-key": "platform-other", "Authorization": "Bearer platform"}, key)
+    assert check_mcp_auth({"x-labtrace-key": key}, key)
+    assert not check_mcp_auth({"X-Labtrace-Key": "wrong-key-0123456789", "x-api-key": "platform-other"}, key)
+    assert not check_mcp_auth({}, key)
