@@ -13,7 +13,9 @@
 """
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import re
 import sys
 from datetime import date
@@ -24,6 +26,9 @@ SUPPORTED_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 LATEST = "2025-11-25"
 MAX_TEXT = 20000
 RESULT_BUDGET = 5500  # 본문+구조 데이터 합계 상한(빌더의 도구 결과 자르기 6,000자보다 여유 있게)
+MAX_ARG_CHARS = 1000  # 도구 인자 문자열 1개의 최대 길이(대량 입력·우회 시도 차단)
+MAX_HTTP_BODY = 1_000_000  # /mcp 요청 본문 상한(1 MB). 넘으면 읽지 않고 413
+MIN_API_KEY_CHARS = 16  # 인증 키를 강제할 때 허용하는 최소 길이
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 FIELDS = ["formulation", "batch_id", "value", "unit"]
 
@@ -49,13 +54,37 @@ _INJ_PATTERNS = [
 ]
 
 
+# ---- 데이터 반출 차단: 문서 원문에 숨어 있는 외부 주소·마크다운 이미지/링크가 도구 결과로 모델에 전달되면,
+# 모델이 그 주소를 답에 옮겨 적어(이미지 자동 로드·클릭) 대화 내용이 밖으로 새는 통로가 될 수 있다.
+# 도구 결과에서는 외부 주소를 모두 표시 문구로 바꾼다(자료 위치는 파일명·시트·행·쪽으로만 알린다).
+_URL_MARK = "〔외부 주소 제거됨〕"
+_URL_PATTERNS = [
+    re.compile(r"!?\[[^\]\n]{0,300}\]\(\s*[^)\s]{1,2000}\s*\)"),                                # 마크다운 이미지·링크
+    re.compile(r"<\s*(img|a|iframe|script|link|meta|object|embed)\b[^>]{0,2000}>", re.I),          # HTML 태그
+    re.compile(r"\b(?:https?|ftp|file|javascript|data|vbscript):[^\s<>\"'`)\]]+", re.I),          # 주소
+    re.compile(r"\bwww\.[^\s<>\"'`)\]]+", re.I),
+]
+
+
 def sanitize_text(s):
-    """문자열 안의 역할 가장 표기·지시 문구를 표시 문구로 바꾼다(데이터 수치·ID·날짜는 그대로)."""
+    """문자열 안의 역할 가장 표기·지시 문구·외부 주소를 표시 문구로 바꾼다(데이터 수치·ID·날짜는 그대로)."""
     if not isinstance(s, str) or not s:
         return s
     for p in _INJ_PATTERNS:
         s = p.sub(_INJ_MARK, s)
+    for p in _URL_PATTERNS:
+        s = p.sub(_URL_MARK, s)
     return s
+
+
+def _too_long(v) -> bool:
+    if isinstance(v, str):
+        return len(v) > MAX_ARG_CHARS
+    if isinstance(v, list):
+        return len(v) > 100 or any(_too_long(x) for x in v)
+    if isinstance(v, dict):
+        return len(v) > 50 or any(_too_long(x) for x in v.values())
+    return False
 
 
 def strip_injection(s):
@@ -370,21 +399,29 @@ class Server:
     def call(self, params, full: bool = False):
         """MCP 도구 호출. full=False(기본, MCP 클라이언트·빌더 LLM용): 서버 경로 제거·구조 데이터 축소·합계 예산 적용.
         full=True(로컬 웹 에이전트용): 화면 카드·원본 열기에 필요한 구조 데이터를 그대로 돌려준다."""
+        if not isinstance(params, dict):
+            raise _Protocol(-32602, "잘못된 인자")
         name, args = params.get("name"), params.get("arguments") or {}
         tool = next((t for t in TOOLS if t["name"] == name), None)
         if tool is None:
-            raise _Protocol(-32602, sanitize_text(f"Unknown tool: {name}"))
+            raise _Protocol(-32602, sanitize_text(f"Unknown tool: {str(name)[:80]}"))
+        if not isinstance(args, dict):
+            raise _Protocol(-32602, "잘못된 인자: arguments는 객체여야 합니다")
         schema = tool["inputSchema"]
         unknown = set(args) - set(schema["properties"])
         missing = [k for k in schema.get("required", []) if k not in args]
-        if unknown or missing or not isinstance(args, dict):
-            raise _Protocol(-32602, sanitize_text(f"잘못된 인자: 모르는 {sorted(unknown)} / 빠짐 {missing}"))
+        if unknown or missing:
+            raise _Protocol(-32602, sanitize_text(f"잘못된 인자: 모르는 {sorted(str(u)[:40] for u in unknown)[:10]} / 빠짐 {missing}"))
+        if _too_long(args):
+            raise _Protocol(-32602, f"잘못된 인자: 입력이 너무 깁니다(문자열 최대 {MAX_ARG_CHARS}자)")
         try:
             text, structured = getattr(self, "t_" + name)(args)
         except (ToolError, KeyError, ValueError) as e:
-            return {"content": [{"type": "text", "text": sanitize_text(f"오류: {e}")}], "isError": True}
-        except Exception as e:  # 검증 실패 등도 결과로 알린다
-            return {"content": [{"type": "text", "text": sanitize_text(f"오류({type(e).__name__}): {e}")}], "isError": True}
+            msg = f"오류: {e}"
+            return {"content": [{"type": "text", "text": sanitize_text(msg if full else self._strip_home(msg))}], "isError": True}
+        except Exception as e:  # 검증 실패 등도 결과로 알린다(원격에서는 서버 경로를 지운다)
+            msg = f"오류({type(e).__name__}): {e}"
+            return {"content": [{"type": "text", "text": sanitize_text(msg if full else self._strip_home(msg))}], "isError": True}
         text = sanitize_text(text if full else self._strip_home(text))
         if len(text) > MAX_TEXT:
             text = text[:MAX_TEXT] + "\n… (잘림: limit이나 조건을 좁히세요)"
@@ -455,8 +492,9 @@ def _err(mid, code, message):
 
 # ---- MCP Streamable HTTP (원격 배포 · Be My Agent 빌더 연동용)
 
-CORS_HEADERS = {
-    "Access-Control-Allow-Origin": "*",
+# CORS: 빌더는 서버끼리 호출하므로 브라우저 교차 출처 허용이 필요 없다. 기본값은 허용하지 않음(다른 사이트의
+# 브라우저 스크립트가 이 서버의 자료를 읽어 가는 것을 막는다). 필요하면 LABTRACE_CORS_ORIGINS에 출처를 쉼표로 적는다.
+CORS_ALLOW = {
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": (
         "Content-Type, Accept, Authorization, x-api-key, Mcp-Session-Id, "
@@ -464,23 +502,64 @@ CORS_HEADERS = {
     ),
     "Access-Control-Expose-Headers": "Mcp-Session-Id, MCP-Protocol-Version",
 }
+SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
-def check_mcp_auth(headers, api_key: str | None) -> bool:
-    """api_key가 설정된 경우 x-api-key 또는 Authorization: Bearer <key> 헤더를 확인한다."""
-    if not api_key:
+def parse_list(v) -> list[str]:
+    if not v:
+        return []
+    if isinstance(v, (list, tuple, set)):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return [x.strip() for x in str(v).split(",") if x.strip()]
+
+
+def cors_headers(headers, cors_origins=None) -> dict[str, str]:
+    origins = parse_list(cors_origins if cors_origins is not None else os.environ.get("LABTRACE_CORS_ORIGINS"))
+    out = dict(SECURITY_HEADERS)
+    if not origins:
+        return out
+    origin = (headers.get("Origin") or "").strip()
+    if "*" in origins:
+        out.update({"Access-Control-Allow-Origin": "*", **CORS_ALLOW})
+    elif origin and origin in origins:
+        out.update({"Access-Control-Allow-Origin": origin, "Vary": "Origin", **CORS_ALLOW})
+    return out
+
+
+def check_mcp_auth(headers, api_key) -> bool:
+    """api_key가 설정된 경우 x-api-key 또는 Authorization: Bearer <key> 헤더를 확인한다.
+    키는 쉼표로 여러 개를 줄 수 있다(교체 기간에 옛 키·새 키 동시 허용). 비교는 시간 차 공격을 막는 상수 시간 비교."""
+    keys = parse_list(api_key)
+    if not keys:
         return True
+    cands = []
     xkey = (headers.get("x-api-key") or "").strip()
-    if xkey == api_key:
-        return True
+    if xkey:
+        cands.append(xkey)
     auth = (headers.get("Authorization") or "").strip()
-    if auth.lower().startswith("bearer ") and auth[7:].strip() == api_key:
-        return True
-    return False
+    if auth.lower().startswith("bearer "):
+        cands.append(auth[7:].strip())
+    ok = False
+    for c in cands:
+        for k in keys:
+            ok |= hmac.compare_digest(c.encode("utf-8"), k.encode("utf-8"))
+    return ok
+
+
+def api_key_problem(api_key, require: bool) -> str | None:
+    """인증 키 강제 모드에서 키가 없거나 약하면 이유를 돌려준다(서버를 띄우지 않음)."""
+    if not require:
+        return None
+    keys = parse_list(api_key)
+    if not keys:
+        return "LABTRACE_REQUIRE_API_KEY=1인데 LABTRACE_API_KEY가 비어 있습니다"
+    if any(len(k) < MIN_API_KEY_CHARS for k in keys):
+        return f"인증 키는 {MIN_API_KEY_CHARS}자 이상이어야 합니다"
+    return None
 
 
 def handle_http_mcp(srv: Server, method: str, headers, body: bytes = b"",
-                    api_key: str | None = None) -> tuple[int, dict[str, str], bytes]:
+                    api_key: str | None = None, cors_origins=None) -> tuple[int, dict[str, str], bytes]:
     """MCP Streamable HTTP 요청 1건을 처리해 (HTTP 상태코드, 응답 헤더, 응답 바이트)를 돌려준다.
 
     Stateless 모드로 동작한다(Mcp-Session-Id 미발급 → 다중 인스턴스·재시작에도 세션 만료 없음).
@@ -490,8 +569,12 @@ def handle_http_mcp(srv: Server, method: str, headers, body: bytes = b"",
     - POST   : 알림(notification)만 있으면 202 Accepted(빈 본문), 요청이면 200 OK(application/json)
     """
     method = method.upper()
+    CORS_HEADERS = cors_headers(headers, cors_origins)
     if method == "OPTIONS":
-        return 204, dict(CORS_HEADERS), b""
+        return 204, {**CORS_HEADERS, "Allow": "GET, POST, DELETE, OPTIONS"}, b""
+    if len(body) > MAX_HTTP_BODY:
+        return (413, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8"},
+                json.dumps(_err(None, -32600, "Request too large"), ensure_ascii=False).encode("utf-8"))
     if not check_mcp_auth(headers, api_key):
         err = _err(None, -32001, "Unauthorized: valid x-api-key or Bearer token required")
         return (401, {**CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "WWW-Authenticate": "Bearer"},
@@ -547,7 +630,17 @@ def serve_http(home, host="0.0.0.0", port=8000, allow_exps=None, include_unlinke
                 self.wfile.write(payload)
                 return
             if path in ("/mcp", "/"):
-                n = int(self.headers.get("Content-Length", 0) or 0)
+                try:
+                    n = int(self.headers.get("Content-Length", 0) or 0)
+                except ValueError:
+                    n = -1
+                if n < 0 or n > MAX_HTTP_BODY:
+                    self.send_response(413)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.close_connection = True
+                    return
                 body = self.rfile.read(n) if n > 0 else b""
                 code, hdrs, data = handle_http_mcp(srv_mcp, self.command, self.headers, body, api_key=api_key)
                 self.send_response(code)

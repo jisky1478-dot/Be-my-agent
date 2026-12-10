@@ -137,7 +137,9 @@ def main(argv=None):
     s.add_argument("--host", default="0.0.0.0", help="--http 바인드 주소(기본 0.0.0.0)")
     s.add_argument("--port", type=int, default=int(os.environ.get("LABTRACE_PORT", "8000")), help="--http 포트(기본 8000, 빌더 호환)")
     s.add_argument("--preload-demo", action="store_true", help="홈이 비어 있으면 합성 데모 데이터 자동 구축·색인")
-    s.add_argument("--api-key", default=os.environ.get("LABTRACE_API_KEY"), help="선택: MCP 요청 인증 키(x-api-key 또는 Bearer)")
+    s.add_argument("--api-key", default=os.environ.get("LABTRACE_API_KEY"), help="선택: MCP 요청 인증 키(x-api-key 또는 Bearer, 쉼표로 여러 개)")
+    s.add_argument("--require-api-key", action="store_true", default=os.environ.get("LABTRACE_REQUIRE_API_KEY") == "1",
+                   help="인증 키가 없거나 16자 미만이면 서버를 띄우지 않음(환경 변수 LABTRACE_REQUIRE_API_KEY=1)")
     s = sp.add_parser("preload-demo", help="★ 홈이 비어 있으면 합성 데모 데이터(쿠키·겔·엑셀·PPT·PDF)를 멱등하게 구축·색인")
     s.add_argument("--live-clock", action="store_true", help="데모 기준일(2026-12-07) 대신 실제 현재 시각 사용")
     s = sp.add_parser("cloud-serve", help="★ Be My Agent 빌더·클라우드 배포용 통합 서버(Streamable HTTP /mcp + 웹 탐색기 / + /health)")
@@ -149,7 +151,13 @@ def main(argv=None):
     s.add_argument("--writable-web", action="store_true", help="웹 화면 자료 추가·변경 허용(기본값)")
     s.add_argument("--allow-exp", action="append", help="MCP 노출 실험 ID 제한(생략 시 전체)")
     s.add_argument("--include-unlinked-folders", action="store_true", help="--allow-exp 사용 시 미연결 폴더도 노출")
-    s.add_argument("--api-key", default=os.environ.get("LABTRACE_API_KEY"), help="선택: /mcp 인증 키(x-api-key 또는 Bearer)")
+    s.add_argument("--api-key", default=os.environ.get("LABTRACE_API_KEY"), help="선택: /mcp 인증 키(x-api-key 또는 Bearer, 쉼표로 여러 개)")
+    s.add_argument("--require-api-key", action="store_true", default=os.environ.get("LABTRACE_REQUIRE_API_KEY") == "1",
+                   help="인증 키가 없거나 16자 미만이면 서버를 띄우지 않음(환경 변수 LABTRACE_REQUIRE_API_KEY=1)")
+    s.add_argument("--mcp-only", action="store_true", default=os.environ.get("LABTRACE_MCP_ONLY") == "1",
+                   help="웹 탐색기·파일 내려받기를 끄고 /mcp·/health만 엶니다(데이터 반출 통로 최소화)")
+    s.add_argument("--cors-origin", action="append", default=None,
+                   help="브라우저 교차 출처 허용(여러 번). 기본은 허용하지 않음(LABTRACE_CORS_ORIGINS)")
     # 기록·버전
     s = sp.add_parser("exp", help="실험 목록/추가"); s.add_argument("id", nargs="?"); s.add_argument("--title")
     s = sp.add_parser("design", help="설계 카드 등록/점검"); s.add_argument("json", nargs="?"); s.add_argument("--by", default="연구자")
@@ -286,19 +294,29 @@ def main(argv=None):
                 from .demo_data import ensure_demo
                 ensure_demo(home, pin_demo_clock=True)
             if a.http:
-                from .mcp_server import serve_http
+                from .mcp_server import api_key_problem, serve_http
+                prob = api_key_problem(a.api_key, a.require_api_key)
+                if prob:
+                    print(f"시작 거부: {prob}", file=sys.stderr, flush=True)
+                    return 2
                 return serve_http(home, host=a.host, port=a.port, allow_exps=a.allow_exp,
                                   include_unlinked=a.include_unlinked_folders, api_key=a.api_key)
             from .mcp_server import serve_stdio
             serve_stdio(home, a.allow_exp, a.include_unlinked_folders)
         elif a.cmd == "cloud-serve":
+            from .mcp_server import api_key_problem
+            prob = api_key_problem(a.api_key, a.require_api_key)
+            if prob:
+                print(f"시작 거부: {prob}", file=sys.stderr, flush=True)
+                return 2
             if a.preload_demo or os.environ.get("LABTRACE_PRELOAD_DEMO") == "1":
                 from .demo_data import ensure_demo
                 info = ensure_demo(home, pin_demo_clock=not a.live_clock)
                 print(f"데모 워크스페이스 확인 완료: 실험 {info['experiments']} · 색인 파일 {info['indexed_files']}개", flush=True)
             from .web import serve_cloud
             return serve_cloud(home, host=a.host, port=a.port, readonly_web=bool(a.readonly_web),
-                               allow_exps=a.allow_exp, include_unlinked=a.include_unlinked_folders, api_key=a.api_key)
+                               allow_exps=a.allow_exp, include_unlinked=a.include_unlinked_folders, api_key=a.api_key,
+                               mcp_only=bool(a.mcp_only), cors_origins=a.cors_origin)
         elif a.cmd == "sources":
             for src in folder_index.list_sources(home):
                 print(f"[{src['id']}] {src['path']}  실험 {src['experiment_id'] or '—'} · 마지막 색인 {src['last_scan_at']}")
