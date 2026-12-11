@@ -191,6 +191,8 @@ class H(BaseHTTPRequestHandler):
     readonly_web = False
     mcp_server = None
     api_key = None
+    mcp_only = False        # 원격 배포: /mcp와 /health만 열고 웹 화면·파일 내려받기 경로는 모두 닫는다
+    cors_origins = None
     MAX_UPLOAD = 300 * 1024 * 1024
 
     def _get_mcp(self):
@@ -201,7 +203,8 @@ class H(BaseHTTPRequestHandler):
 
     def _send_mcp(self, body: bytes = b""):
         from .mcp_server import handle_http_mcp
-        code, hdrs, data = handle_http_mcp(self._get_mcp(), self.command, self.headers, body, api_key=self.api_key)
+        code, hdrs, data = handle_http_mcp(self._get_mcp(), self.command, self.headers, body,
+                                           api_key=self.api_key, cors_origins=self.cors_origins)
         self.send_response(code)
         for k, v in hdrs.items():
             self.send_header(k, v)
@@ -235,7 +238,10 @@ class H(BaseHTTPRequestHandler):
     def _api_get(self, path, q):
         from . import app, preview
         if path == "/api/ping":
-            return self._json({"app": "labtrace", "version": __version__, "root": CODE_ROOT})
+            info = {"app": "labtrace", "version": __version__}
+            if not self.remote:   # 원격에서는 서버 내부 경로를 알리지 않는다
+                info["root"] = CODE_ROOT
+            return self._json(info)
         if path == "/api/state":
             return self._json(app.state(self.home, remote=bool(self.remote), readonly=bool(self.readonly_web)))
         if path == "/api/ask":
@@ -325,11 +331,20 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("X-Content-Type-Options", "nosniff")
+        self._security_headers(ctype)
         # 내용 해시가 주소에 들어 있으므로 바뀌지 않는다 → 브라우저 캐시 허용(같은 슬라이드를 다시 받지 않음)
         self.send_header("Cache-Control", "private, max-age=86400" if cache else "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+    def _security_headers(self, ctype=""):
+        """모든 응답 공통 보안 헤더: 형식 추측 금지, 다른 사이트 안에 끼워 넣기 금지, 참조 주소 전달 금지."""
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy",
+                             "frame-ancestors 'self'; base-uri 'none'; form-action 'self'; object-src 'self'")
 
     def _send(self, body, ctype="text/html; charset=utf-8", code=200):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
@@ -337,8 +352,32 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")  # 새 버전 설치 후 예전 화면이 남지 않게
+        self._security_headers(ctype)
         self.end_headers()
         self.wfile.write(data)
+
+    def _closed(self):
+        """MCP 전용 배포에서 닫힌 경로: 무엇이 있는지도 알리지 않는다."""
+        self._send("없음", "text/plain; charset=utf-8", 404)
+
+    def _err_text(self, e) -> str:
+        """원격에서는 예외 내용(서버 경로·내부 구조)을 그대로 돌려주지 않는다."""
+        return "요청을 처리하지 못했습니다" if self.remote else f"{type(e).__name__}: {e}"
+
+    def _mcp_body_or_reject(self):
+        try:
+            n = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError:
+            n = -1
+        from .mcp_server import MAX_HTTP_BODY
+        if n < 0 or n > MAX_HTTP_BODY:
+            self.send_response(413)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            return None
+        return self.rfile.read(n) if n > 0 else b""
 
     def do_OPTIONS(self):
         upath = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
@@ -361,6 +400,8 @@ class H(BaseHTTPRequestHandler):
         upath = u.path.rstrip("/") or "/"
         if upath in ("/health", "/healthz", "/readyz"):
             from . import library
+            if self.mcp_only:   # 원격 MCP 전용: 자료 목록·개수는 알리지 않는다
+                return self._json({"status": "ok", "app": "labtrace", "version": __version__})
             return self._json({
                 "status": "ok",
                 "app": "labtrace",
@@ -371,6 +412,8 @@ class H(BaseHTTPRequestHandler):
             })
         if upath == "/mcp":
             return self._send_mcp(b"")
+        if self.mcp_only:
+            return self._closed()
         if not self._guard():
             return
         q = dict(urllib.parse.parse_qsl(u.query))
@@ -410,24 +453,27 @@ class H(BaseHTTPRequestHandler):
                 return self._send(p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
         except Exception as e:
             if u.path.startswith("/api/"):
-                return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
-            return self._send(page("오류", f"<p class='bad'>{escape(str(e))}</p>"), code=400)
+                return self._json({"error": self._err_text(e)}, 400)
+            return self._send(page("오류", f"<p class='bad'>{escape(self._err_text(e) if self.remote else str(e))}</p>"), code=400)
         self._send("없음", code=404)
 
     def do_POST(self):
         upath = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
         ctype = (self.headers.get("Content-Type") or "").lower()
         if upath == "/mcp" or (self.remote and upath == "/" and "application/json" in ctype):
-            n = int(self.headers.get("Content-Length", 0) or 0)
-            body = self.rfile.read(n) if n > 0 else b""
+            body = self._mcp_body_or_reject()
+            if body is None:
+                return
             return self._send_mcp(body)
+        if self.mcp_only:
+            return self._closed()
         if not self._guard(post=True):
             return
         if self.path.startswith("/api/"):
             try:
                 return self._api_post(self.path)
             except Exception as e:
-                return self._json({"error": f"{type(e).__name__}: {e}"}, 400)
+                return self._json({"error": self._err_text(e)}, 400)
         n = int(self.headers.get("Content-Length", 0))
         form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode("utf-8")))
         if self.readonly_web and self.path in ("/approve", "/rescan", "/notify"):
@@ -461,35 +507,42 @@ class H(BaseHTTPRequestHandler):
                 return self._send("없음", code=404)
             self._send(body)
         except Exception as e:
-            self._send(page("거부됨", f"<p class='bad'>{escape(str(e))}</p>"), code=400)
+            self._send(page("거부됨", f"<p class='bad'>{escape(self._err_text(e) if self.remote else str(e))}</p>"), code=400)
 
     def log_message(self, *a):
         pass
 
 
 def make_cloud_handler(home, readonly_web: bool = False, allow_exps=None,
-                       include_unlinked: bool = False, api_key: str | None = None):
+                       include_unlinked: bool = False, api_key: str | None = None,
+                       mcp_only: bool = False, cors_origins=None):
     """원격·컨테이너 배포용 HTTP 핸들러 서브클래스를 생성한다(기본 H 클래스 전역 상태를 오염시키지 않음)."""
     from .mcp_server import Server
     srv_mcp = Server(home, allow_exps, include_unlinked)
     return type("CloudH", (H,), {
         "home": home,
         "remote": True,
-        "readonly_web": readonly_web,
+        "readonly_web": readonly_web or mcp_only,
         "mcp_server": srv_mcp,
         "api_key": api_key,
+        "mcp_only": mcp_only,
+        "cors_origins": cors_origins,
     })
 
 
 def serve_cloud(home, host: str = "0.0.0.0", port: int = 8000, readonly_web: bool = False,
-                allow_exps=None, include_unlinked: bool = False, api_key: str | None = None):
-    """Be My Agent 빌더·클라우드 배포용 통합 서버(Streamable HTTP MCP `/mcp` + 웹 탐색기 `/` + `/health`)."""
+                allow_exps=None, include_unlinked: bool = False, api_key: str | None = None,
+                mcp_only: bool = False, cors_origins=None):
+    """Be My Agent 빌더·클라우드 배포용 통합 서버(Streamable HTTP MCP `/mcp` + 웹 탐색기 `/` + `/health`).
+    mcp_only=True이면 웹 탐색기·파일 내려받기 경로를 모두 닫고 /mcp·/health만 연다(데이터 반출 통로 최소화)."""
     from http.server import ThreadingHTTPServer
     handler = make_cloud_handler(home, readonly_web=readonly_web, allow_exps=allow_exps,
-                                 include_unlinked=include_unlinked, api_key=api_key)
+                                 include_unlinked=include_unlinked, api_key=api_key,
+                                 mcp_only=mcp_only, cors_origins=cors_origins)
     srv = ThreadingHTTPServer((host, port), handler)
-    mode = "읽기 전용" if readonly_web else "자료 추가 허용"
-    print(f"labtrace 배포 서버 시작: http://{host}:{port}/  |  MCP: http://{host}:{port}/mcp  |  웹: {mode}", flush=True)
+    mode = "닫힘(MCP 전용)" if mcp_only else ("읽기 전용" if readonly_web else "자료 추가 허용")
+    auth = "켜짐" if api_key else "꺼짐"
+    print(f"labtrace 배포 서버 시작: http://{host}:{port}/  |  MCP: http://{host}:{port}/mcp  |  웹: {mode}  |  MCP 인증: {auth}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

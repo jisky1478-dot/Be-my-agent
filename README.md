@@ -1,5 +1,20 @@
 # labtrace — 내 문서(엑셀·PPT·PDF) 찾기·정리 에이전트 & MCP 서버 (v0.9, 로컬 PC · Be My Agent 빌더 호환)
 
+> **v0.9.5–v0.9.6 (2026-12-10) — 보안 강화(데이터 반출 대응)**: 공모전 운영사무국의 보안 정책 강화 공지에 맞춰 배포 서버를 잠갔습니다.
+> - 배포 기본값 `--mcp-only`: `/mcp`·`/health`만 열고 웹 탐색기·파일 내려받기 경로는 404. `/health`는 상태·버전만 반환.
+> - 도구 결과에서 외부 URL·마크다운 이미지/링크·HTML 태그를 `〔외부 주소 제거됨〕`으로 바꿈(링크·이미지를 통한 자료 유출 차단).
+> - `/mcp` 본문 1 MB·도구 인자 1,000자 상한, CORS 기본 차단(`LABTRACE_CORS_ORIGINS`로 허용 목록), 원격 오류에서 서버 경로 숨김, 보안 응답 헤더.
+> - 도구 호출 인증: `LABTRACE_REQUIRE_API_KEY=1` + 시크릿 `LABTRACE_API_KEY`(16자 이상, 쉼표로 여러 개). 키는 전용 헤더 `X-Labtrace-Key`로 보냅니다(`x-api-key`·`Authorization: Bearer`도 허용, 상수 시간 비교). Be My Agent 빌더는 `x-api-key`·`Authorization`을 플랫폼 인증 값으로 바꿔 보내므로 MCP 카드 헤더에는 `X-Labtrace-Key`를 씁니다. 연결·도구 목록(`initialize`·`tools/list`)은 빌더 자동 검수를 위해 키 없이 응답하고, 자료가 나가는 `tools/call`만 잠급니다. 키 시크릿이 빠지면 서버는 꺼지지 않고 도구 호출만 모두 거부합니다.
+> - 빌더 배포: MCP labtrace-tools v1.0.8, 에이전트 v1.2(지시문에 반출 방지 절 추가). 키 값은 저장소에 두지 않습니다. 결정 이유는 `docs/DECISIONS.md` 6장.
+>
+> **v0.9.3 (2026-12-08) — 숫자 대조(교차 검증)**: "숫자 맞는지 확인해줘" → 엑셀 정리본·랩미팅 PPT의 **표·차트·측정 행 숫자**를 승인본/초안 계산값과 표시 자릿수 기준(예: `12.0`은 ±0.05)으로 맞대어 `불일치`(옮겨 적다 틀림 의심) · `초안에서 바뀜`(초안 승인 후 고칠 곳) · `초안과 일치`(승인 전 숫자가 먼저 퍼짐) · `일치`로 나눕니다. 카드를 누르면 그 셀·슬라이드가 열립니다. 파일은 고치지 않습니다. MCP 도구 `audit_numbers`(8번째, 읽기 전용). 한계: PDF·자유 문장 속 숫자는 대조하지 않으며('A 배치 간 SD 2.0 N' 형식만 예외), 열 이름에 반응변수 이름·단위가 없으면 놓칩니다. 데모에는 일부러 넣은 오류 하나(`쿠키경도_정리본_20261203.xlsx` m4 경도 16, 원자료 15)가 있습니다.
+>
+> **v0.9.1 (2026-12-08) — 공모전 배포 점검 반영**
+> - 웹 화면: 어두운 대화형 테마(가운데 큰 둥근 입력창 · 예시 칩 · 카드 없는 답변 · 둥근 보내기 버튼), 모바일 폭 넘침 수정, 알림 `aria-live`·버튼 `aria-label` 추가. 아이디·문구·API는 그대로입니다.
+> - 읽기 전용 배포(`--readonly-web`)에서 홈 안내가 "[＋ 자료 추가]로 올려 보세요"라고 하고 추가 버튼이 보이던 문제 → 읽기 전용임을 알리고 버튼을 숨김.
+> - 검색 결과의 부분 일치 항목에서 위치가 두 번 찍히던 문제("시트 'TA_raw' · 8행 · 시트 'TA_raw' · 8행") 수정.
+> - MCP: 결과에서 서버 작업 공간의 절대 경로(예: `/app/demo_home/`)를 빼고 상대 경로만 반환. `where_to_fix`는 문장을 200자까지 보여 줌(70자에서 정정 사유·정정자가 잘려 빌더 LLM이 "출력이 잘렸다"고 답한 문제).
+>
 > **v0.9 변경 (2026-12-06 사용자 피드백 반영)** — 연구자 전용이 아니라 문서를 다루는 누구나 쓸 수 있게 화면 문구를 바꿨습니다.
 > - **근거 모으기 도구(`gather_evidence`, MCP)**: 빌더·Claude 같은 MCP 클라이언트의 LLM이 "왜?", "뭐야?" 같은 설명형 질문에 답할 때 쓰는 도구. 질문 원문에서 핵심어를 뽑아 번호 붙은 원문 근거 [E1]…(파일·위치·날짜·최신 여부)와 답변 규칙(문장마다 [E번호], 근거 밖 추측 금지, 일반 지식은 따로 표시)을 돌려줍니다.
 > - **PPT 미리 보기를 원본 모양으로**: 슬라이드를 PowerPoint(Windows, 설치 시) 또는 LibreOffice로 실제로 그려 이미지로 보여 줍니다. 표 스타일·병합 셀·셀 색·글꼴 줄바꿈이 원본대로 나옵니다. 검색어 위치는 `글자·검색어 강조` 탭에서 봅니다. 둘 다 없으면 단순 재현으로 보여 주고 그 사실을 화면에 표시합니다.
@@ -7,17 +22,15 @@
 > - **캘린더 · 구간 정리 탭**: 파일 날짜(이름의 날짜, 없으면 수정일 — 화면에 ⓜ로 구분)로 달력에 표시. 날짜 클릭 = 그날 파일, 두 날짜 클릭 = 그 기간 정리.
 > - **구간 정리 개편**: 한눈에 보기 → 날짜별 흐름과 문서 요지(PPT 제목 흐름·엑셀 숫자 열 통계·신호어 문장 원문 발췌) → 여러 문서에 함께 나온 주제 → 확인할 점(수정일 기준 문서·읽지 못한 파일).
 > - **영향·시뮬레이션 탭 제거**(웹 화면에서만). 기능 자체와 MCP 도구(`where_to_fix`, `preview_correction`)는 그대로 남아 있습니다.
-> - ⚠ 확인 범위: LibreOffice 렌더링·진행률·캘린더는 Linux Chromium에서 화면으로 확인했습니다. Docker 이미지 빌드(`WITH_OFFICE=1`·`0`)는 GitHub Actions에서 실행해 통과했습니다(`docs/VERIFICATION.md`). **Windows의 PowerPoint 변환은 아직 확인하지 못했습니다.**
->
-> **배포(Docker) 기본값 변경 (2026-12-07)** — 빌더 운영자 검수 대응
-> - **`WITH_OFFICE` 기본값 `1` → `0`**: LibreOffice가 함께 설치하는 Debian `libxml2`의 Critical 취약점(CVE-2026-6653, bookworm·trixie 미패치)으로 MCP 릴리즈 검수가 반려되었습니다. 이제 기본 이미지에는 LibreOffice·poppler·나눔 글꼴이 없어 **웹의 PPT 미리 보기는 '단순 재현'**으로 표시됩니다(화면에 고지). MCP 도구 결과에는 영향이 없습니다(데모 PDF는 pypdf로 읽음). 원본 모양이 필요하면 `docker build --build-arg WITH_OFFICE=1 .` — 단, 이 이미지는 빌더 검수를 통과하지 못합니다.
-> - **컨테이너가 `--readonly-web`으로 실행**: 공개 배포에서 무인증 쓰기(`/approve`, `/rescan`, `/notify`, `/api/upload`)를 막아 심사 기간 데모 상태를 고정합니다. 웹 화면의 `+ 자료 추가` 버튼과 끌어다 놓기는 숨겨지고 '☁ 읽기 전용 데모 모드'로 표시됩니다. 로컬 PC 실행(`run_labtrace.bat`, `serve`)과 MCP 도구(원래 읽기 전용)는 영향이 없습니다.
+> - ⚠ 확인 범위: LibreOffice 렌더링·진행률·캘린더는 Linux Chromium에서 화면으로 확인했습니다. Docker 이미지 빌드(`WITH_OFFICE=1`·`0`)와 컨테이너 시험은 GitHub Actions(`.github/workflows/verify.yml`)에서 실행해 통과했습니다. **Windows의 PowerPoint 변환은 아직 확인하지 못했습니다.**
 
 
 > **2026 비 마이 에이전트(Be My Agent) 공모전 배포 모드(v0.8)**: 원격 **MCP Streamable HTTP (`/mcp`)** + **합성 데모 데이터 자동 프리로드(`--preload-demo`)** + 빌더 `Git 소스 빌드`용 [`Dockerfile`](Dockerfile)(포트 `8000`)을 지원합니다. 빌더 에디터 연결·시스템 프롬프트·기획서 재현 시나리오는 [`docs/COMPETITION_GUIDE.md`](docs/COMPETITION_GUIDE.md)를 참고하세요.
 > ```bash
-> python -m labtrace --home labhome_cloud cloud-serve --host 0.0.0.0 --port 8000 --preload-demo --readonly-web
+> python -m labtrace --home labhome_cloud cloud-serve --host 0.0.0.0 --port 8000 --preload-demo
 > ```
+
+> **v0.9 — 숫자 대조(교차 검증)**: "숫자 맞는지 확인해줘" → 엑셀 정리본·랩미팅 PPT의 **표·차트·측정 행 숫자**를 승인본/초안 계산값과 표시 자릿수 기준(예: `12.0`은 ±0.05)으로 맞대어 `불일치`(옮겨 적다 틀림 의심) · `초안에서 바뀜`(초안 승인 후 고칠 곳) · `초안과 일치`(승인 전 숫자가 먼저 퍼짐) · `일치`로 나눕니다. 카드를 누르면 그 셀·슬라이드가 열립니다. 파일은 고치지 않습니다. MCP 도구 `audit_numbers`. 한계: PDF·자유 문장 속 숫자는 대조하지 않으며('A 배치 간 SD 2.0 N' 형식만 예외), 열 이름에 반응변수 이름·단위가 없으면 놓칩니다. 데모에는 일부러 넣은 오류 하나(정리본 m4 경도 16, 원자료 15)가 있습니다. 판단 근거: [docs/DECISIONS.md](docs/DECISIONS.md) v0.9(숫자 대조) 절.
 
 ## 왜 만드는가 (정체성)
 연구자는 다음 세 순간에 시간을 가장 많이 잃습니다. labtrace는 이 세 순간을 줄이는 것을 목표로 합니다.
@@ -95,6 +108,7 @@ labtrace --home labhome llm --ollama 모델이름 --test
 ## 요구 사항
 - Python 3.10+ (3.13에서 검증), `python-pptx`(덱 생성), `pypdf`(PDF 읽기), `pytest`(테스트). 그 외는 표준 라이브러리(SQLite, http.server).
 - 선택(권장): LibreOffice(`soffice`) — PPT를 원본 모양으로 미리 보기. `pdftoppm`·`pdftotext`(poppler) — 슬라이드 이미지와 빠른 PDF 읽기. 없으면 각각 단순 재현·PDF 보기·pypdf로 대체합니다.
+- 보안 환경 변수(원격 배포): `LABTRACE_MCP_ONLY=1`(`--mcp-only`), `LABTRACE_REQUIRE_API_KEY=1`(`--require-api-key`), `LABTRACE_API_KEY=<시크릿>`, `LABTRACE_CORS_ORIGINS=<허용 출처,...>`(`--cors-origin`).
 - 환경 변수: `LABTRACE_RENDERER=off|libreoffice|powerpoint`, `LABTRACE_SOFFICE=<soffice 경로>`, `LABTRACE_PDF_ENGINE=pypdf`(pdftotext 끄기).
 
 ```bash

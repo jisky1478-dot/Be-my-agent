@@ -52,20 +52,29 @@ def render_xlsx(path: Path, loc: str = "", terms=(), sheet: str | None = None) -
     m = re.match(r"시트 '(.+?)'(?: · (\d+)행)?", loc or "")
     want_sheet = sheet or (m.group(1) if m else None)
     want_row = int(m.group(2)) if m and m.group(2) else None
-    sheets: dict[str, list] = {}
-    for sname, rnum, cells in folder_index.iter_xlsx(path):
-        sheets.setdefault(sname, []).append((int(rnum) if str(rnum).isdigit() else 0, cells))
+    # 큰 시트도 빨리 열리도록: 시트 이름은 목차에서만 읽고, 고른 시트 하나를 필요한 행 근처까지만 읽고 멈춘다.
+    sheets = folder_index.xlsx_sheet_names(path)
     if not sheets:
         return _notice("빈 통합 문서입니다.")
     if want_sheet not in sheets:
-        want_sheet = next(iter(sheets))
-    rows = sheets[want_sheet]
-    if want_row and len(rows) > MAX_GRID_ROWS:
-        idx = next((i for i, (r, _) in enumerate(rows) if r >= want_row), 0)
-        lo = max(0, idx - MAX_GRID_ROWS // 3)
-        shown = rows[lo: lo + MAX_GRID_ROWS]
-    else:
-        lo, shown = 0, rows[:MAX_GRID_ROWS]
+        want_sheet = sheets[0]
+    num = lambda r: int(r) if str(r).isdigit() else 0
+    start = max(0, want_row - MAX_GRID_ROWS // 3) if want_row else 0
+    head_row, shown, more_below = None, [], False
+    if start > 1:   # 열 이름 줄(첫 줄)은 항상 맨 위에 보여 준다
+        for _, rnum, cells in folder_index.iter_xlsx(path, only_sheet=want_sheet):
+            head_row = (num(rnum), cells) if num(rnum) < start else None
+            break
+    for _, rnum, cells in folder_index.iter_xlsx(path, only_sheet=want_sheet, skip_before=start):
+        if len(shown) >= MAX_GRID_ROWS:
+            more_below = True
+            break
+        shown.append((num(rnum), cells))
+    if not shown and head_row is None:
+        return _notice(f"시트 '{want_sheet}'에 내용이 없습니다.")
+    lo = (shown[0][0] - 1) if (shown and start > 1) else 0
+    if head_row:
+        shown = [head_row] + shown
     maxcol = max((_col_index(c) for _, cells in shown for c, _ in cells if c), default=1)
     maxcol = min(maxcol, 60)
     tabs = "".join(
@@ -83,10 +92,10 @@ def render_xlsx(path: Path, loc: str = "", terms=(), sheet: str | None = None) -
             tds.append(f"<td class='{'num' if num else ''}'>{_mark(v, terms)}</td>")
         body.append(f"<tr class='{'hit' if hit else ''}' {'id=pv-target' if hit else ''}><th>{r}</th>{''.join(tds)}</tr>")
     more = []
-    if lo:
-        more.append(f"위쪽 {lo}개 행 생략")
-    if lo + len(shown) < len(rows):
-        more.append(f"아래쪽 {len(rows) - lo - len(shown)}개 행 생략")
+    if lo > 1:
+        more.append(f"{(head_row[0] + 1) if head_row else 1}~{lo}행 생략(열 이름 줄은 위에 고정)")
+    if more_below:
+        more.append("아래쪽 행 더 있음")
     note = _notice(" · ".join(more) + " — 전체는 [원본 열기]로 확인하세요.") if more else ""
     return (f"<div class='xl'>{note}<div class='xl-grid'><table>{head}{''.join(body)}</table></div>"
             f"<div class='xl-tabs'>{tabs}</div></div>")

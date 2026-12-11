@@ -43,6 +43,7 @@ HELP = """할 수 있는 일 (모두 이 PC 안에서만 처리합니다)
 - 미리 보기:   "m2 배치를 A1로 고치면 뭐가 바뀌어?", "m4 빼면?"  (저장하지 않음)
 - 실험 정리:   "쿠키 실험 정리해줘", "겔 현황"
 - 일정 정리:   "이번 주 일정 정리", "다음 주 일정", "2026-12-07~2026-12-13 일정"
+- 숫자 대조:   "숫자 맞는지 확인해줘", "PPT 숫자 대조", "쿠키 불일치 점검"  (엑셀·PPT 숫자 ↔ 승인본)
 - 목록:        "실험 목록"
 승인·정정·발행은 연구자가 직접 합니다(웹 화면/명령)."""
 
@@ -94,7 +95,9 @@ def _strip_josa(tok: str, known=None) -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    return re.findall(r"[A-Za-z0-9가-힣][\w\-.]*", text)
+    # 숫자 뒤 단위 기호(%, ℃, ‰)는 붙여 둔다: '4.2%'가 '4.2'로 잘리면 14.2·24.2 같은 숫자에도 걸린다
+    return [t.rstrip(".") if not re.search(r"\d\.\d", t) else t
+            for t in re.findall(r"[A-Za-z0-9가-힣][\w\-.]*(?:(?<=\d)[%℃‰])?", text)]
 
 
 def keywords(text: str) -> list[str]:
@@ -173,6 +176,11 @@ def parse(text: str, vb: Vocab, on: date | None = None) -> Intent:
     if re.search(r"실험\s*(목록|리스트|뭐\s*있)|어떤\s*실험", t):
         return Intent("list_experiments", {})
     rows, batches, forms, vers, exps = _match_ids(t, vb)
+
+    # 숫자 대조: "숫자 맞는지 확인", "불일치 점검", "교차 검증", "PPT 숫자 대조"
+    if re.search(r"대조|교차\s*검증|불일치|숫자.{0,8}(맞|확인|점검|검증|틀린|다른)|값이\s*다른|맞는지\s*(확인|점검)|오타\s*(찾|점검|확인)", t):
+        args = {"experiment": exps[0]} if len(exps) == 1 else {}
+        return Intent("audit_numbers", args)
 
     # 정정 미리 보기: "<행> (의) 배치를 A1로 고치면/바꾸면", "<행> 빼면/제외하면"
     hypo = re.search(r"(고치|바꾸|수정하|변경하|빼|제외하)(면|려면|면은)", t)
@@ -412,7 +420,7 @@ class Answer:
 
 
 TOOL_KO = {"find": "찾기", "where_to_fix": "고칠 곳", "preview_correction": "정정 미리 보기(저장 안 함)",
-           "brief_experiment": "실험 정리", "brief_schedule": "일정 정리", "list_experiments": "실험 목록"}
+           "brief_experiment": "실험 정리", "audit_numbers": "숫자 대조", "brief_schedule": "일정 정리", "list_experiments": "실험 목록"}
 
 
 class Agent:
@@ -439,7 +447,7 @@ class Agent:
         args = {k: v for k, v in it.args.items() if not k.startswith("_")}
         if it.tool == "preview_correction":
             args = {k: v for k, v in args.items() if v not in ([], None)}
-        res = self.server.call({"name": it.tool, "arguments": args})
+        res = self.server.call({"name": it.tool, "arguments": args}, full=True)
         return res["content"][0]["text"], res.get("isError", False), res.get("structuredContent")
 
     def ask(self, question: str, on: date | None = None) -> Answer:

@@ -42,7 +42,40 @@ jobs:
         run: docker run --rm labtrace:ci sh -c 'fc-list :lang=ko family | head -5; test -n "$(fc-list :lang=ko)"'
 
       - name: Start container
-        run: docker run -d --name lt -p 8000:8000 labtrace:ci
+        # 업로드·렌더링 시험용: 기본 CMD의 --readonly-web 없이 실행(배포 이미지 기본값은 아래 단계에서 따로 확인)
+        run: docker run -d --name lt -p 8000:8000 labtrace:ci python -m labtrace cloud-serve --host 0.0.0.0 --port 8000 --preload-demo
+
+      - name: Default CMD is MCP-only (web and file download closed)
+        run: |
+          docker run -d --name lt_default -p 8001:8000 labtrace:ci
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8001/health >/dev/null && break; sleep 1; done
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/octet-stream' --data-binary 'x' 'http://127.0.0.1:8001/api/upload?name=ci.pptx')
+          echo "기본 CMD 업로드 응답: $code"; test "$code" = "404"
+          for p in / /api/state /api/file?id=1 /files/published/v1/deck.pptx /overview; do
+            c=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8001$p"); echo "$p → $c"; test "$c" = "404"
+          done
+          h=$(curl -s http://127.0.0.1:8001/health); echo "$h"; echo "$h" | grep -q '"status": "ok"'; ! echo "$h" | grep -q experiments
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:8001/mcp); echo "MCP 키 없음(강제 안 함) → $c"; test "$c" = "200"
+          docker rm -f lt_default
+
+      - name: Required API key (tools/call locked, listing open)
+        run: |
+          list='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+          call='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_experiments","arguments":{}}}'
+          # 1) 키 강제인데 키가 없음 → 서버는 뜨고 목록은 200, 도구 호출은 401
+          docker run -d --name lt_nokey -p 8003:8000 -e LABTRACE_REQUIRE_API_KEY=1 labtrace:ci
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8003/health >/dev/null && break; sleep 1; done
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$list" http://127.0.0.1:8003/mcp); echo "키 없음 목록 → $c"; test "$c" = "200"
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$call" http://127.0.0.1:8003/mcp); echo "키 없음 호출 → $c"; test "$c" = "401"
+          docker rm -f lt_nokey
+          # 2) 키 있음 → 헤더 없는 호출 401, 헤더 있는 호출 200
+          docker run -d --name lt_key -p 8002:8000 -e LABTRACE_REQUIRE_API_KEY=1 -e LABTRACE_API_KEY=ci-key-0123456789abcdef labtrace:ci
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8002/health >/dev/null && break; sleep 1; done
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$list" http://127.0.0.1:8002/mcp); echo "목록(키 없음) → $c"; test "$c" = "200"
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "$call" http://127.0.0.1:8002/mcp); echo "호출(키 없음) → $c"; test "$c" = "401"
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'x-api-key: ci-key-0123456789abcdef' -d "$call" http://127.0.0.1:8002/mcp); echo "호출(키 있음) → $c"; test "$c" = "200"
+          c=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'x-api-key: platform-gateway-value' -H 'X-Labtrace-Key: ci-key-0123456789abcdef' -d "$call" http://127.0.0.1:8002/mcp); echo "호출(전용 헤더, 게이트웨이가 x-api-key 덮어씀) → $c"; test "$c" = "200"
+          docker rm -f lt_key
 
       - name: Smoke test
         run: python3 scripts/ci_smoke.py --url http://127.0.0.1:8000 --expect ${{ matrix.office == '1' && 'render' || 'simple' }}

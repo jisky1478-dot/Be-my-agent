@@ -148,8 +148,8 @@ def run_url(base: str, expect: str) -> None:
     with OPENER.open(req, timeout=30) as r:
         res = json.loads(r.read().decode("utf-8"))["result"]
     txt = res["content"][0]["text"]
-    check(not res.get("isError") and "[E1]" in txt and "답변 규칙" in txt and "프로브 교체" in txt,
-          "MCP gather_evidence: 번호 붙은 근거 + 답변 규칙", f"{res.get('structuredContent', {}).get('count')}건")
+    check(not res.get("isError") and "[E1]" in txt and "답변 규칙" not in txt and "프로브 교체" in txt,
+          "MCP gather_evidence: 번호 붙은 근거(지시문 없음)", f"{res.get('structuredContent', {}).get('count')}건")
 
 
 def run_local(render: bool) -> None:

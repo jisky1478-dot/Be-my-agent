@@ -81,6 +81,21 @@ def locate(home, exp: str | None = None, row: str | None = None, batch: str | No
             "external": external}
 
 
+TEXT_CUT = 200  # 문장을 너무 짧게 자르면(예: 정정 사유·정정자) 근거가 잘려 보인다
+
+
+def _cut(s: str, n: int = TEXT_CUT) -> str:
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def _short_path(p: str) -> str:
+    """서버 내부 절대 경로 대신 작업 공간 기준 경로(published|drafts/<버전>/파일)만 보여 준다."""
+    from pathlib import Path
+    parts = Path(p).parts
+    return "/".join(parts[-3:]) if len(parts) >= 3 else str(p)
+
+
 def to_text(res: dict) -> str:
     q = {k: v for k, v in res["query"].items() if v}
     L = [f"수정 위치 찾기: {q}"]
@@ -92,13 +107,13 @@ def to_text(res: dict) -> str:
             L.append(f"  측정행 {r['row_ref']} (원본 줄 {r['line']}): 배합 {r['formulation']} · 배치 {r['batch_id']} · {r['value']} {r['unit']} · {STATUS_KO[r['status']]}")
         L.append(f"  슬라이드: {', '.join(map(str, h['slides'])) or '—'}   보고서: {' / '.join(h['sections'])}")
         for e in h["elements"]:
-            L.append(f"   - [{e['label']}] {e['id']}: {e['text'][:70]}{'…' if len(e['text']) > 70 else ''}  〔직접〕")
-        L.append(f"  파일: {h['files']['report']}" + ("" if h["files"]["exists"] else " (아직 생성 안 됨)"))
+            L.append(f"   - [{e['label']}] {e['id']}: {_cut(e['text'])}  〔직접〕")
+        L.append(f"  파일: {_short_path(h['files']['report'])}" + ("" if h["files"]["exists"] else " (아직 생성 안 됨)"))
     ext = res.get("external") or []
     if ext:
-        L.append(f"\n■ 폴더 자료 {len(ext)}곳 — labtrace가 만든 파일이 아니므로 자동 갱신되지 않습니다. 직접 확인·수정하세요.")
+        L.append(f"\n■ 폴더 자료 {len(ext)}곳 — labtrace가 만든 파일이 아니므로 자동 갱신되지 않습니다. 직접 확인·수정이 필요합니다.")
         L.append("  (신뢰 등급 — 직접: 의존 그래프로 연결 / 추정: 같은 ID 문자열 일치 / 모호: 짧은 이름이라 다른 뜻일 수 있음)")
         for d in ext:
             flag = f" {d['role'].removeprefix('폴더 자료').strip()}" if d["role"] != "폴더 자료" else ""
-            L.append(f"   - [{d['kind']}] {d['where']}{flag}  〔{d['confidence']}〕\n       {d['text'][:90]}")
+            L.append(f"   - [{d['kind']}] {d['where']}{flag}  〔{d['confidence']}〕\n       {_cut(d['text'])}")
     return "\n".join(L)

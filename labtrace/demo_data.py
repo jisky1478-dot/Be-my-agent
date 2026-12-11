@@ -84,6 +84,9 @@ def ensure_demo(home: Home, pin_demo_clock: bool = True) -> dict:
         shutil.copytree(fx / "folder_sample", demo_lib)
     if not (demo_lib / "PDF자료").exists():
         shutil.copytree(fx / "pdf" / "demo", demo_lib / "PDF자료")
+    summ = demo_lib / "2026-11_쿠키" / "쿠키경도_정리본_20261203.xlsx"  # 숫자 대조 데모: m4 옮겨 적기 오류(합성)
+    if not summ.exists() and (fx / "audit_demo" / summ.name).exists():
+        shutil.copy2(fx / "audit_demo" / summ.name, summ)
 
     folder_index.add_source(home, demo_lib / "2026-11_쿠키", "cookie", managed=True)
     folder_index.add_source(home, demo_lib / "2026-11_겔", "gel", managed=True)

@@ -78,14 +78,15 @@ def build_index(home, exp: str | None = None) -> list[dict]:
 
 
 def search(home, query: str, exp: str | None = None, kinds: list[str] | None = None,
-           since: str | None = None, until: str | None = None, latest_only: bool = False, limit: int = 50) -> dict:
+           since: str | None = None, until: str | None = None, latest_only: bool = False, limit: int = 50,
+           max_rows: int | None = None) -> dict:
     t0 = time.perf_counter()
     terms = [t.lower() for t in query.split() if t.strip()]
     if not terms:
         raise ValueError("검색어가 비었습니다.")
     out = []
     ext = [] if kinds and not set(kinds) & {"엑셀", "PPT", "PDF"} else \
-        search_chunks(home, terms, exp=exp, kinds=kinds, since=since, until=until)
+        search_chunks(home, terms, exp=exp, kinds=kinds, since=since, until=until, max_rows=max_rows)
     for d in build_index(home, exp) + ext:
         if kinds and d["kind"] not in kinds:
             continue
@@ -98,7 +99,7 @@ def search(home, query: str, exp: str | None = None, kinds: list[str] | None = N
         if latest_only and d.get("role") in ("이전 승인본(대체됨)",):
             continue
         hay = f"{d['exp']} {d.get('version', '')} {d['where']} {d['text']}".lower()
-        if d["kind"] == "PDF":  # PDF는 글자 사이 공백이 불규칙 → 공백 뺀 사본으로도 비교
+        if d["kind"] in ("PDF", "엑셀", "PPT"):  # 띄어쓰기가 달라도 찾도록 공백 뺀 사본으로도 비교('프로브교체' = '프로브 교체')
             hay += " \x1f " + re.sub(r"\s+", "", d["text"].lower())
         if all(t in hay for t in terms):
             toks = set(re.split(r"[^\w.\-]+", hay))
@@ -132,15 +133,23 @@ def search_partial(home, words: list[str], min_match: int | None = None, **kw) -
     t0 = time.perf_counter()
     words = [w for w in words if w.strip()]
     need = min_match or max(1, (len(words) + 1) // 2)
-    merged = {}
+    merged, df = {}, {}
+    from .folder_index import count_chunks
     for w in words:
-        for d in search(home, w, limit=1000, **kw)["results"]:
+        # 흔한 단어('배치'처럼 수만 행에 나오는 말)는 결과를 다 모으지 않는다: 순위에 도움이 안 되고 느리기만 함
+        df[w] = count_chunks(home, w)
+        hits = search(home, w, limit=1000, max_rows=3000, **kw)["results"]
+        df[w] = max(df[w], len(hits))
+        for d in hits:
             key = (d["kind"], d["exp"], d["where"], d["text"])
             m = merged.setdefault(key, {**d, "matched": []})
             if w not in m["matched"]:
                 m["matched"].append(w)
     out = [d for d in merged.values() if len(d["matched"]) >= need]
-    out.sort(key=lambda d: (-len(d["matched"]), KINDS.index(d["kind"])))
+    # 같은 개수만큼 맞았으면 드문 단어(나온 곳이 적은 단어)가 맞은 결과를 위로: '4.2%'가 '겔'보다 정보가 많다
+    import math
+    rare = lambda d: sum(1 / math.log(2 + df.get(w, 0)) for w in d["matched"])
+    out.sort(key=lambda d: (-len(d["matched"]), -rare(d), KINDS.index(d["kind"])))
     for d in out:
         d["where"] = f"{d['where']} · 부분 일치 {len(d['matched'])}/{len(words)}({', '.join(d['matched'])})"
     return {"query": " ".join(words) + " (부분 일치)", "count": len(out), "results": out[:20],
