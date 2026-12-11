@@ -48,7 +48,7 @@ def parse_csv(text: str) -> list[dict]:
         rows.append(d)
     ids = Counter(r["measurement_id"] for r in rows)
     for r in rows:
-        mid = r["measurement_id"] or f"(ID없음)"
+        mid = r["measurement_id"] or "(ID없음)"
         r["row_ref"] = mid if ids[r["measurement_id"]] == 1 and r["measurement_id"] else f"{mid}@L{r['line']}"
     return rows
 

@@ -104,7 +104,6 @@ def _apply_numfmt(raw: str, code: str) -> str:
     if neg_own:
         sec = secs[1]
     sec = re.sub(r"\[[^\]]*\]", "", sec)                      # [Red], [$-412] 등
-    lits = re.findall(r'"([^"]*)"|\\(.)', sec)
     body = re.sub(r'"[^"]*"|\\.|_.|\*.', "", sec).strip()
     m = re.search(r"[0#?][0#?,]*(?:\.([0#?]+))?(%?)(E[+-]0+)?", body, re.I)
     if not m or re.search(r"[ymdhs@]", body, re.I):

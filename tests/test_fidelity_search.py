@@ -1,7 +1,4 @@
 """v0.9.4: 원본 그대로 보이기(엑셀 숫자 서식) · 큰 시트 빠른 미리 보기 · 띄어쓰기/단위 기호 검색 · 색인 DB 크기."""
-import os
-from datetime import date
-from pathlib import Path
 
 import pytest
 

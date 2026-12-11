@@ -1,6 +1,4 @@
 """PPTX '원본 모양' 렌더링 · 업로드 동시성 · 빠른 PDF 경로 검증 (v0.9)."""
-import io
-import json
 import shutil
 import threading
 import urllib.request
@@ -58,7 +56,7 @@ def test_rendered_original_view_maps_hidden_slides(empty, tmp_path, monkeypatch)
     sha = render.sha256_file(d)
     assert render.cached_pdf(empty, sha) and render.page_count(render.cached_pdf(empty, sha)) == 2
     # 슬라이드 1 → 1쪽, 슬라이드 2(숨김) → 이미지 없음, 슬라이드 3 → 2쪽
-    assert f"/api/slide?sha={sha}&n=1" in h and f"/api/slide?sha={sha}&n=2" in h and f"n=3" not in h
+    assert f"/api/slide?sha={sha}&n=1" in h and f"/api/slide?sha={sha}&n=2" in h and "n=3" not in h
     assert "숨긴 슬라이드는 원본 렌더링에 포함되지 않습니다" in h
     if render.find_pdftoppm():
         img = render.slide_image(empty, sha, 2)

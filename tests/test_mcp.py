@@ -4,12 +4,11 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
 from labtrace import folder_index, locate
-from labtrace.mcp_server import TOOLS, Server
+from labtrace.mcp_server import Server
 
 from conftest import FX, ROOT
 

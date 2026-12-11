@@ -3,7 +3,6 @@ import contextlib
 import io
 import json
 import os
-import shutil
 import struct
 import sys
 import threading
@@ -337,7 +336,7 @@ def test_run_app_replaces_old_version(tmp_path, monkeypatch):
     to.start()
     assert launcher.ping(port)["version"] == "0.6.0"
     t = threading.Thread(target=launcher.run_app, args=(tmp_path / "h", port, False), daemon=True)
-    with contextlib.redirect_stdout(io.StringIO()) as out:
+    with contextlib.redirect_stdout(io.StringIO()):
         t.start()
         for _ in range(100):
             info = launcher.ping(port)

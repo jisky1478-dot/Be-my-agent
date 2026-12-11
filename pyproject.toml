@@ -10,10 +10,18 @@ requires-python = ">=3.10"
 dependencies = ["python-pptx>=0.6.21", "pypdf>=4.0"]
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "ruff"]
 
 [project.scripts]
 labtrace = "labtrace.cli:main"
 
 [tool.setuptools]
 packages = ["labtrace"]
+
+[tool.ruff]
+target-version = "py310"
+extend-exclude = ["labhome*", "build"]
+
+[tool.ruff.lint]
+# 최소 규칙: 문법 오류(E9)와 pyflakes(F: 정의 안 된 이름·안 쓰는 import/변수 등). 넓히려면 DECISIONS에 기록 후.
+select = ["E9", "F"]

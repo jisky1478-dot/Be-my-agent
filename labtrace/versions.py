@@ -5,13 +5,12 @@ from __future__ import annotations
 import copy
 import json
 import os
-import stat
 from pathlib import Path
 
 from . import __version__, analysis, claims, deck, design as design_mod, figure, report, schedule
 from .dataset import apply_rules, parse_csv
 from .rawstore import require_raw, verify_raw
-from .util import cjson, now_iso, sha256_bytes, sha256_obj, today
+from .util import now_iso, sha256_bytes, sha256_obj, today
 
 EMPTY_RULES = {"corrections": [], "exclusions": [], "interpretations": {}}
 
@@ -116,7 +115,7 @@ def propose(home, base_vid, new_vid, by, reason, corrections=(), exclusions=()) 
     """승인본(또는 초안)에서 정정 초안을 만든다. 측정값 원본은 그대로, 규칙만 추가."""
     _need(reason, by)
     base = get_version(home, base_vid)
-    v = create(home, base["experiment_id"], new_vid, base["raw_file_id"], by, rules=base["rules"], parent=base_vid, reason=reason)
+    create(home, base["experiment_id"], new_vid, base["raw_file_id"], by, rules=base["rules"], parent=base_vid, reason=reason)
     for row_ref, field, to in corrections:
         add_correction(home, new_vid, row_ref, field, to, reason, by)
     for row_ref in exclusions:

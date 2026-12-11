@@ -13,7 +13,7 @@ import openpyxl
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE
-from pptx.util import Inches, Pt
+from pptx.util import Inches
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "fixtures/folder_sample")
 if out.exists():

@@ -392,7 +392,7 @@ def test_tool_results_fit_builder_budget(tmp_path, monkeypatch):
     monkeypatch.setenv("LABTRACE_NOW", "2026-12-07T10:00:00")
     import json
     from labtrace.db import Home
-    from labtrace.mcp_server import RESULT_BUDGET, Server
+    from labtrace.mcp_server import Server
     h = Home(tmp_path / "h")
     from labtrace import cli
     cli.main(["--home", str(h.path), "preload-demo"])

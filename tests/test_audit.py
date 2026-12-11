@@ -70,7 +70,6 @@ def test_display_precision_tolerance():
 
 def test_draft_only_number_detected(demo):
     """승인 전 초안 숫자가 발표에 먼저 들어간 경우 → '초안과 일치'."""
-    from labtrace import audit
     from labtrace.audit import _judge
     ref = {"approved": {"id": "v1", "f": {("group", "A", "n_batches"): 3}},
            "draft": {"id": "v2", "f": {("group", "A", "n_batches"): 1}}}

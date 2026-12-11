@@ -1,7 +1,6 @@
 """v0.7 PDF: 쪽 단위 읽기 · 끌어다 놓기 · 검색 · 해당 쪽 미리 보기 · 스캔본/잠긴 PDF 처리."""
 import contextlib
 import io
-import json
 import os
 import threading
 import urllib.error

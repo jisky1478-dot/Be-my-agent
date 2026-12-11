@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
@@ -16,7 +15,7 @@ from datetime import date
 from html import escape
 from pathlib import Path
 
-from . import brief as brief_mod, experiments, impact, library, locate as locate_mod, search, versions
+from . import brief as brief_mod, experiments, impact, library, locate as locate_mod, versions
 from .brief import md_to_html
 
 BADGE = {"엑셀": "XLSX", "PPT": "PPTX", "PDF": "PDF", "문장": "보고서", "버전": "보고서", "측정행": "측정표", "원본": "원본",

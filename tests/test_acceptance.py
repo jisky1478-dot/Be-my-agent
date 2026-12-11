@@ -1,6 +1,5 @@
 """마스터 프롬프트의 '고정 합격 시험'을 그대로 옮긴 테스트."""
 import hashlib
-import json
 
 import pytest
 from pptx import Presentation

@@ -40,8 +40,6 @@ def test_calendar_month_and_day(lib):
 
 def test_calendar_shows_unreadable_and_mtime_based(lib):
     from labtrace import app
-    from datetime import datetime
-    from labtrace.util import TZ
     broken = lib.one("SELECT date_hint FROM ext_files WHERE relpath LIKE '%깨진파일.xlsx'")["date_hint"]
     c = app.calendar_month(lib, {"ym": broken[:7]})
     assert c["days"][broken]["bad"] >= 1           # 읽지 못한 파일도 숨기지 않음

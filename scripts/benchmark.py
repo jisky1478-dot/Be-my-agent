@@ -225,7 +225,7 @@ def main(argv=None):
     fid = {r["relpath"].split("/")[-1]: r["id"] for r in map(dict, home.q("SELECT id, relpath FROM ext_files"))}
 
     # ① 원본 충실도 — 엑셀 서식
-    fmt_html = preview.render(home, {"t": "file", "id": str(fid["서식_확인.xlsx"]), "loc": ""})["html"]
+    preview.render(home, {"t": "file", "id": str(fid["서식_확인.xlsx"]), "loc": ""})  # 렌더 경로 실행 확인(결과는 아래 iter_xlsx로 비교)
     from labtrace.folder_index import iter_xlsx
     shown = {r: dict(cells) for _, r, cells in iter_xlsx(home_dir / "library" / "미분류" / "서식_확인.xlsx")}
     fmt_rows = []
@@ -302,14 +302,14 @@ def main(argv=None):
 
     import labtrace
     spec = f"{platform.system()} {platform.machine()} · CPU {os.cpu_count()}코어 · Python {platform.python_version()} · labtrace {labtrace.__version__}"
-    L = [f"# 핵심 4기준 벤치마크 (합성 데이터)", "",
+    L = ["# 핵심 4기준 벤치마크 (합성 데이터)", "",
          f"- 실행: `python scripts/benchmark.py`{' --quick' if Q else ''} · {spec}",
          f"- PPT 변환 엔진: {eng or '없음(단순 재현)'} · 합성 파일 생성 {gen_s:.1f}초(측정 제외)",
          "- **측정값은 이 PC 기준입니다.** 같은 스크립트를 연구실 PC에서 돌리면 그 PC의 값이 나옵니다.", "",
          "## 요약", "",
          "| 기준 | 결과 |", "|---|---|",
          f"| ① 원본 그대로 보이는가 | 엑셀 셀 표시값 {fmt_ok}/{len(fmt_rows)} 일치 · PPT: {ppt_mode} · PDF: 브라우저 내장 PDF 보기(원본 파일 그대로) |",
-         f"| ② 빠르게 읽는가 | " + " · ".join(f"{x['desc']} {x['ms'] / 1000:.2f}초" for x in ingest if x['desc'] != '엑셀(서식)') + " |",
+         "| ② 빠르게 읽는가 | " + " · ".join(f"{x['desc']} {x['ms'] / 1000:.2f}초" for x in ingest if x['desc'] != '엑셀(서식)') + " |",
          f"| ③ 정확히 찾는가 | 질문 {len(res_q)}개 중 1위 적중 {hit1}개 · 5위 안 {hit5}개 · 없는 내용 질문 {len(res_neg)}개 중 엉뚱한 결과를 '전부 일치'로 낸 것 {fp}개(부분 일치로 표시 {fp_partial}개) · 질문당 중앙값 {statistics.median(lat):.0f} ms |",
          f"| ④ 용량 | 원본 {mb(src_bytes)} → 자료함 사본 {mb(lib_bytes)} + 색인 DB {mb(db_bytes)} + 미리 보기 캐시 {mb(cache_bytes)} (사본 제외 추가분 {(db_bytes + cache_bytes) / max(src_bytes, 1) * 100:.0f}%) |",
          "", "## ① 원본 충실도 — 엑셀 셀 표시값", "", "| 셀 | 엑셀 화면 표시 | labtrace 표시 | 일치 |", "|---|---|---|---|"]
