@@ -1,0 +1,14 @@
+# gitleaks 설정: 기본 규칙 + 시험용 가짜 키 허용.
+# 시험·CI에서 쓰는 키는 아래 접두어로 시작하게 지어 실제 키와 구분한다(scripts/check_secrets.py와 같은 규칙).
+title = "labtrace gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "시험용 가짜 인증 키(ci-key-, contest-key-, wrong-key-, old-key-) 와 게이트웨이 흉내 값"
+regexTarget = "match"
+regexes = [
+  '''(ci|contest|wrong|old)-key-[0-9a-f]{10,}''',
+  '''platform-gateway-value''',
+]

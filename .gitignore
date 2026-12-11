@@ -8,3 +8,11 @@ labhome_demo/
 labhome*_연구실폴더/
 .venv/
 .mcpvenv/
+.ruff_cache/
+# 비밀값: 커밋하지 않음(scripts/check_secrets.py와 CI가 같이 검사)
+.env
+.env.*
+!.env.example
+*.pem
+# Claude Code 개인 설정(공유 설정은 .claude/settings.json)
+.claude/settings.local.json

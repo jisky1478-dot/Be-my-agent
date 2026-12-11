@@ -186,3 +186,22 @@ def test_dedicated_header_survives_gateway_override():
     assert check_mcp_auth({"x-labtrace-key": key}, key)
     assert not check_mcp_auth({"X-Labtrace-Key": "wrong-key-0123456789", "x-api-key": "platform-other"}, key)
     assert not check_mcp_auth({}, key)
+
+
+def test_api_key_never_in_logs_or_responses(mcp_only_server, capfd):
+    """인증 키가 서버 출력(stdout·stderr)이나 응답 본문·헤더에 나오지 않는다 — 맞는 키·틀린 키·잠금 경고 모두."""
+    from labtrace.mcp_server import effective_api_key
+    wrong = "wrong-key-0123456789abcdef"
+    seen = []
+    with mcp_only_server(api_key=KEY) as base:
+        for hdr in ({"X-Labtrace-Key": KEY}, {"x-api-key": wrong}, {"Authorization": f"Bearer {wrong}"}, {}):
+            for body in (INIT, LIST, CALL, b"{not json", json.dumps({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                                                                      "params": {"name": "없는도구", "arguments": {"k": KEY}}}).encode()):
+                status, headers, resp = http_req(base + "/mcp", body, {**JSON, **hdr}, "POST")
+                seen.append(json.dumps(headers, ensure_ascii=False) + resp.decode("utf-8", "replace"))
+    _, warn = effective_api_key("short", True)
+    seen.append(warn or "")
+    out = capfd.readouterr()
+    seen += [out.out, out.err]
+    for text in seen:
+        assert KEY not in text and wrong not in text
